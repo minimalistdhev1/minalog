@@ -1,0 +1,210 @@
+package com.example.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.local.InspirationCategory
+import com.example.data.local.NoteEntity
+import com.example.data.local.OfflineAffirmationPrompts
+import com.example.data.repository.NoteFilter
+import com.example.data.repository.NoteRepository
+import com.example.data.repository.PendingDeleteKind
+import com.example.data.repository.PendingDeletionManager
+import com.example.data.repository.PendingUndoEvent
+import com.example.data.repository.PreferencesRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class AffirmationsUiState(
+  val affirmations: List<NoteEntity> = emptyList(),
+  val selectedAffirmationId: Long? = null,
+  val selectedAffirmation: NoteEntity? = null,
+  val selectedInspirationCategory: InspirationCategory = InspirationCategory.AFFIRMATIONS,
+  val randomSuggestion: String? = null,
+  val randomSuggestionCategory: InspirationCategory = InspirationCategory.AFFIRMATIONS,
+  val activeUndoEvent: PendingUndoEvent? = null,
+  val statusMessage: String? = null,
+  val errorMessage: String? = null,
+)
+
+private data class SuggestionState(
+  val selectedCategory: InspirationCategory = InspirationCategory.AFFIRMATIONS,
+  val text: String? = null,
+  val suggestionCategory: InspirationCategory = InspirationCategory.AFFIRMATIONS,
+)
+
+class AffirmationsViewModel(
+  private val noteRepository: NoteRepository,
+  private val preferencesRepository: PreferencesRepository,
+  private val onWidgetDataChanged: suspend () -> Unit = {},
+  private val pendingDeletionManager: PendingDeletionManager = PendingDeletionManager(),
+) : ViewModel() {
+
+  private val suggestionState = MutableStateFlow(SuggestionState())
+  private val lastShownByCategory = mutableMapOf<InspirationCategory, String>()
+  private val statusMessage = MutableStateFlow<String?>(null)
+  private val errorMessage = MutableStateFlow<String?>(null)
+
+  val uiState: StateFlow<AffirmationsUiState> =
+    combine(
+        combine(
+          noteRepository.observeNotes(NoteFilter.AFFIRMATIONS, ""),
+          preferencesRepository.selectedAffirmationId,
+          pendingDeletionManager.pendingDeletedNoteIds,
+        ) { affirmations, selectedId, pendingDeletedIds ->
+          Triple(affirmations, selectedId, pendingDeletedIds)
+        },
+        suggestionState,
+        pendingDeletionManager.activeUndoEvent,
+        statusMessage,
+        errorMessage,
+      ) { (affirmations, selectedId, pendingDeletedIds), suggestion, undoEvent, status, error ->
+        val visibleAffirmations = affirmations.filterNot { it.id in pendingDeletedIds }
+        val resolvedSelected =
+          selectedId?.let { id -> visibleAffirmations.firstOrNull { it.id == id } }
+            ?: visibleAffirmations.firstOrNull()
+        AffirmationsUiState(
+          affirmations = visibleAffirmations,
+          selectedAffirmationId = resolvedSelected?.id,
+          selectedAffirmation = resolvedSelected,
+          selectedInspirationCategory = suggestion.selectedCategory,
+          randomSuggestion = suggestion.text,
+          randomSuggestionCategory = suggestion.suggestionCategory,
+          activeUndoEvent = undoEvent?.takeIf { it.kind == PendingDeleteKind.NOTE },
+          statusMessage = status,
+          errorMessage = error,
+        )
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = AffirmationsUiState(),
+      )
+
+  fun selectDailyAffirmation(note: NoteEntity) {
+    viewModelScope.launch {
+      if (!note.isDailyAffirmation) {
+        noteRepository.toggleDailyAffirmation(note.id, true)
+      }
+      preferencesRepository.setSelectedAffirmationId(note.id)
+      onWidgetDataChanged()
+    }
+  }
+
+  fun toggleFavourite(note: NoteEntity) {
+    viewModelScope.launch {
+      noteRepository
+        .toggleFavourite(note.id, !note.isFavourite)
+        .onSuccess { onWidgetDataChanged() }
+        .onFailure { errorMessage.value = "Could not update favourite status." }
+    }
+  }
+
+  fun deleteAffirmation(note: NoteEntity) {
+    pendingDeletionManager.scheduleNoteDeletion(
+      noteId = note.id,
+      onCommitDelete = {
+        val currentSelectedId = preferencesRepository.selectedAffirmationId.first()
+        noteRepository
+          .deleteNote(note.id)
+          .onSuccess {
+            if (currentSelectedId == note.id) {
+              preferencesRepository.setSelectedAffirmationId(null)
+            }
+            onWidgetDataChanged()
+          }
+          .onFailure { errorMessage.value = "Could not delete affirmation." }
+      },
+    )
+  }
+
+  fun undoPendingDelete(token: Long? = null) {
+    pendingDeletionManager.undo(token ?: uiState.value.activeUndoEvent?.token)
+  }
+
+  fun generateRandomAffirmation() {
+    generateRandomForCategory(suggestionState.value.selectedCategory)
+  }
+
+  fun selectInspirationCategory(category: InspirationCategory) {
+    generateRandomForCategory(category)
+  }
+
+  fun generateRandomForCategory(category: InspirationCategory) {
+    val lastShown = lastShownByCategory[category]
+    val nextPrompt = OfflineAffirmationPrompts.randomPrompt(category = category, excluding = lastShown)
+    lastShownByCategory[category] = nextPrompt
+    suggestionState.value =
+      SuggestionState(
+        selectedCategory = category,
+        text = nextPrompt,
+        suggestionCategory = category,
+      )
+  }
+
+  fun saveRandomSuggestion(setAsDaily: Boolean) {
+    val current = suggestionState.value
+    val text = current.text?.trim()?.takeIf { it.isNotEmpty() } ?: return
+    val saveAsAffirmation =
+      current.suggestionCategory == InspirationCategory.AFFIRMATIONS || setAsDaily
+    viewModelScope.launch {
+      noteRepository
+        .createNote(
+          title =
+            if (!saveAsAffirmation) "Motivational Note" else "",
+          content = text,
+          isFavourite = false,
+          isDailyAffirmation = saveAsAffirmation,
+        )
+        .onSuccess { newId ->
+          if (setAsDaily) {
+            preferencesRepository.setSelectedAffirmationId(newId)
+          }
+          suggestionState.value = current.copy(text = null)
+          statusMessage.value =
+            if (setAsDaily) "Saved as daily affirmation"
+            else if (saveAsAffirmation) "Affirmation saved"
+            else "Motivational note saved to Notes"
+          onWidgetDataChanged()
+        }
+        .onFailure { errorMessage.value = "Could not save inspiration." }
+    }
+  }
+
+  fun dismissRandomSuggestion() {
+    suggestionState.value = suggestionState.value.copy(text = null)
+  }
+
+  fun clearStatusMessage() {
+    statusMessage.value = null
+  }
+
+  fun clearError() {
+    errorMessage.value = null
+  }
+
+  companion object {
+    fun provideFactory(
+      noteRepository: NoteRepository,
+      preferencesRepository: PreferencesRepository,
+      onWidgetDataChanged: suspend () -> Unit,
+      pendingDeletionManager: PendingDeletionManager = PendingDeletionManager(),
+    ): ViewModelProvider.Factory = viewModelFactory {
+      initializer {
+        AffirmationsViewModel(
+          noteRepository = noteRepository,
+          preferencesRepository = preferencesRepository,
+          onWidgetDataChanged = onWidgetDataChanged,
+          pendingDeletionManager = pendingDeletionManager,
+        )
+      }
+    }
+  }
+}

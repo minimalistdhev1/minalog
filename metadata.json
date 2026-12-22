@@ -1,0 +1,6 @@
+{
+  "name": "Minalog",
+  "description": "Minimalist personal notes, journals, and daily affirmations — completely offline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

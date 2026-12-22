@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle book spine bottom depth / fore-edge -->
+    <path
+        android:fillColor="#8C6726"
+        android:pathData="M35,69 V72.5 Q35,76.5 39,76.5 H66 Q70,76.5 70,72.5 V69 Z" />
+
+    <!-- Bookmark ribbon extending from bottom-left -->
+    <path
+        android:fillColor="#A67C35"
+        android:pathData="M42.5,74.5 H49 V84 L45.75,81 L42.5,84 Z" />
+
+    <!-- Closed gold book cover -->
+    <path
+        android:fillColor="#D6AE60"
+        android:pathData="M38.5,27 H66 Q70,27 70,31 V70 Q70,74 66,74 H38.5 Q35,74 35,70 V31 Q35,27 38.5,27 Z" />
+
+    <!-- Soft spine highlight along left edge -->
+    <path
+        android:fillColor="#E9C97E"
+        android:pathData="M36.5,29.5 H38.5 V71.5 H36.5 Z" />
+
+    <!-- Vertical spine crease -->
+    <path
+        android:strokeColor="#9C752D"
+        android:strokeWidth="1.2"
+        android:pathData="M39.5,27.5 V73.5" />
+
+    <!-- Dark green serif-inspired M centered on cover -->
+    <path
+        android:strokeColor="#10261D"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M45.5,58.5 V41.5 L53.5,53.5 L61.5,41.5 V58.5" />
+    <path
+        android:strokeColor="#10261D"
+        android:strokeWidth="1.35"
+        android:strokeLineCap="butt"
+        android:pathData="M43.6,41.0 H47.2 M59.8,41.0 H63.4 M43.6,59.0 H47.4 M59.6,59.0 H63.4" />
+
+    <!-- Delicate gold leaf sprig curving along lower-right edge -->
+    <path
+        android:strokeColor="#F0D28A"
+        android:strokeWidth="1.45"
+        android:strokeLineCap="round"
+        android:pathData="M63,81 Q68.2,65.5 74.6,52.2" />
+
+    <!-- Leaves along the sprig -->
+    <path
+        android:fillColor="#F0D28A"
+        android:pathData="M75.5,47.5 Q77.8,51.2 76.2,54.8 Q73.2,52.2 75.5,47.5 Z" />
+    <path
+        android:fillColor="#F0D28A"
+        android:pathData="M71.8,58.5 Q76.5,56.5 79.8,57.8 Q76.8,61.2 71.8,58.5 Z" />
+    <path
+        android:fillColor="#F0D28A"
+        android:pathData="M70.5,61.5 Q67.0,57.5 67.5,53.0 Q71.2,55.8 70.5,61.5 Z" />
+    <path
+        android:fillColor="#F0D28A"
+        android:pathData="M68.2,67.2 Q73.0,65.2 76.2,66.2 Q73.0,69.8 68.2,67.2 Z" />
+    <path
+        android:fillColor="#F0D28A"
+        android:pathData="M66.2,69.5 Q62.8,65.8 63.6,61.5 Q67.0,64.2 66.2,69.5 Z" />
+    <path
+        android:fillColor="#F0D28A"
+        android:pathData="M65.0,74.2 Q69.2,72.2 72.2,73.2 Q69.4,76.4 65.0,74.2 Z" />
+
+</vector>

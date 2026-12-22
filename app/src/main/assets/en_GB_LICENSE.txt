@@ -1,0 +1,25 @@
+British English Hunspell/MySpell Dictionary Attribution
+======================================================
+
+Files bundled in app/src/main/assets/:
+  - en_GB.aff (27,269 bytes)
+  - en_GB.dic (996,530 bytes)
+
+Authors:
+  David Bartlett, Andrew Brown, Marco A.G. Pinto
+  Version: V 2.66 (2018-11-01)
+
+License:
+  Released under the GNU Lesser General Public License (LGPL).
+  Also suitable as basis for Commonwealth and European English.
+
+Sources credited in en_GB.aff:
+  1) Oxford Dictionaries
+  2) Collins Dictionary
+  3) Macmillan Dictionary
+  4) Wiktionary (used with caution)
+  5) Wikipedia (used with caution)
+  6) Physical dictionaries
+
+These dictionary files are stored unmodified as static offline assets
+and processed strictly on-device with no network requests.

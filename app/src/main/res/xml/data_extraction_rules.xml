@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="database" path="mandms_notes.db" />
+        <exclude domain="database" path="mandms_notes.db-wal" />
+        <exclude domain="database" path="mandms_notes.db-shm" />
+        <exclude domain="file" path="datastore" />
+        <exclude domain="file" path="journal_covers" />
+        <exclude domain="file" path="audio" />
+        <exclude domain="sharedpref" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="database" path="mandms_notes.db" />
+        <exclude domain="database" path="mandms_notes.db-wal" />
+        <exclude domain="database" path="mandms_notes.db-shm" />
+        <exclude domain="file" path="datastore" />
+        <exclude domain="file" path="journal_covers" />
+        <exclude domain="file" path="audio" />
+        <exclude domain="sharedpref" path="." />
+    </device-transfer>
+</data-extraction-rules>

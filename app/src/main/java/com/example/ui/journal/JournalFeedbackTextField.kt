@@ -1,0 +1,185 @@
+package com.example.ui.journal
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+
+val WritingFeedbackSpansSemanticsKey =
+  SemanticsPropertyKey<List<WritingIssueSpan>>("WritingFeedbackSpans")
+var SemanticsPropertyReceiver.writingFeedbackSpans by WritingFeedbackSpansSemanticsKey
+
+@Composable
+fun JournalFeedbackTextField(
+  value: TextFieldValue,
+  onValueChange: (TextFieldValue) -> Unit,
+  feedbackSpans: List<WritingIssueSpan>,
+  isFeedbackVisible: Boolean,
+  onFocusChanged: (Boolean) -> Unit,
+  textStyle: TextStyle,
+  cursorBrush: Brush,
+  modifier: Modifier = Modifier,
+  visualTransformation: VisualTransformation = VisualTransformation.None,
+  placeholder: @Composable () -> Unit = {},
+) {
+  var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+  val visibleSpans = if (isFeedbackVisible) feedbackSpans else emptyList()
+  val currentVisibleState = rememberUpdatedState(isFeedbackVisible)
+  val currentSpansState = rememberUpdatedState(visibleSpans)
+  val currentRawTextState = rememberUpdatedState(value.text)
+  val transformed = remember(value.text, visualTransformation) {
+    visualTransformation.filter(AnnotatedString(value.text))
+  }
+  val currentOffsetMappingState = rememberUpdatedState(transformed.offsetMapping)
+
+  val textInkLuminance =
+    if (textStyle.color != Color.Unspecified) textStyle.color.luminance()
+    else LocalContentColor.current.luminance()
+  val isDarkBackground = textInkLuminance > 0.5f
+  val spellingColor = if (isDarkBackground) Color(0xFFFF6B6B) else Color(0xFFD32F2F)
+  val grammarColor = if (isDarkBackground) Color(0xFF64B5F6) else Color(0xFF1976D2)
+  val styleColor = if (isDarkBackground) Color(0xFFFFCA28) else Color(0xFFB7791F)
+
+  BasicTextField(
+    value = value,
+    onValueChange = onValueChange,
+    textStyle = textStyle,
+    cursorBrush = cursorBrush,
+    visualTransformation = visualTransformation,
+    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+    onTextLayout = { textLayoutResult = it },
+    modifier =
+      modifier
+        .onFocusChanged { focusState -> onFocusChanged(focusState.isFocused) }
+        .semantics { writingFeedbackSpans = visibleSpans },
+    decorationBox = { innerTextField ->
+      Box(
+        modifier =
+          Modifier.drawWithContent {
+            drawContent()
+            val layout = textLayoutResult ?: return@drawWithContent
+            val activeSpans = currentSpansState.value
+            if (!currentVisibleState.value || activeSpans.isEmpty()) return@drawWithContent
+            val rawText = currentRawTextState.value
+            val laidOutTextLength = layout.layoutInput.text.length
+            if (rawText.isEmpty() || laidOutTextLength == 0) return@drawWithContent
+            val offsetMapping = currentOffsetMappingState.value
+
+            val waveAmplitude = 1.35.dp.toPx()
+            val waveHalfCycle = 2.6.dp.toPx()
+            val strokeWidth = 1.75.dp.toPx()
+            val baselineOffset = 1.5.dp.toPx()
+
+            for (span in activeSpans) {
+              val rawStart = span.start.coerceIn(0, rawText.length)
+              val rawEnd = span.end.coerceIn(rawStart, rawText.length)
+              if (rawStart >= rawEnd) continue
+              if (rawText.substring(rawStart, rawEnd) != span.originalText) continue
+
+              val safeStart = offsetMapping.originalToTransformed(rawStart).coerceIn(0, laidOutTextLength)
+              val safeEnd = offsetMapping.originalToTransformed(rawEnd).coerceIn(safeStart, laidOutTextLength)
+              if (safeStart >= safeEnd) continue
+
+              val startLine = layout.getLineForOffset(safeStart)
+              val endLine = layout.getLineForOffset((safeEnd - 1).coerceAtLeast(safeStart))
+              val strokeColor =
+                when (span.type) {
+                  WritingIssueType.SPELLING -> spellingColor
+                  WritingIssueType.GRAMMAR -> grammarColor
+                  WritingIssueType.STYLE -> styleColor
+                }
+
+              for (line in startLine..endLine) {
+                val left =
+                  if (line == startLine) {
+                    layout.getHorizontalPosition(safeStart, usePrimaryDirection = true)
+                  } else {
+                    layout.getLineLeft(line)
+                  }
+                val right =
+                  if (line == endLine) {
+                    layout.getHorizontalPosition(safeEnd, usePrimaryDirection = true)
+                  } else {
+                    layout.getLineRight(line)
+                  }
+                if (right - left < 2f) continue
+
+                val y = (layout.getLineBottom(line) - baselineOffset).coerceAtLeast(waveAmplitude + 1f)
+                val path =
+                  buildSquigglePath(
+                    startX = left,
+                    endX = right,
+                    baseY = y,
+                    amplitude = waveAmplitude,
+                    halfWave = waveHalfCycle,
+                  )
+                drawPath(
+                  path = path,
+                  color = strokeColor,
+                  style =
+                    Stroke(
+                      width = strokeWidth,
+                      cap = StrokeCap.Round,
+                      join = StrokeJoin.Round,
+                    ),
+                )
+              }
+            }
+          }
+      ) {
+        if (value.text.isEmpty()) {
+          placeholder()
+        }
+        innerTextField()
+      }
+    },
+  )
+}
+
+private fun buildSquigglePath(
+  startX: Float,
+  endX: Float,
+  baseY: Float,
+  amplitude: Float,
+  halfWave: Float,
+): Path {
+  val path = Path()
+  path.moveTo(startX, baseY)
+  var x = startX
+  var up = true
+  while (x < endX) {
+    val nextX = (x + halfWave).coerceAtMost(endX)
+    val midX = (x + nextX) * 0.5f
+    val controlY = if (up) baseY - amplitude else baseY + amplitude
+    path.quadraticTo(midX, controlY, nextX, baseY)
+    x = nextX
+    up = !up
+  }
+  return path
+}

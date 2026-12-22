@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent">
+
+    <TextView
+        android:id="@+id/widget_text"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@android:color/transparent"
+        android:fontFamily="@font/jetbrains_mono"
+        android:gravity="center_vertical|start"
+        android:includeFontPadding="false"
+        android:lineSpacingMultiplier="1.25"
+        android:text="@string/widget_default_affirmation"
+        android:textColor="#FFFFFFFF"
+        android:textFontWeight="500"
+        android:textSize="17sp"
+        android:textStyle="normal"
+        android:typeface="monospace"
+        tools:targetApi="p" />
+</FrameLayout>
