@@ -3,13 +3,15 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -17,17 +19,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -53,6 +59,15 @@ val MiniatureRimlessGridBookShape: Shape = RoundedCornerShape(12.dp)
 /** Constant subtle veil opacity (strictly within the v3.0.2 0.10–0.15 range). */
 const val LOCKED_COVER_OVERLAY_ALPHA: Float = 0.12f
 
+/**
+ * Proportional binding reference geometry (5 cm book reference):
+ * - Cutout anchor inset from left cover edge: 0.5–0.7 cm (~10–14% width) -> 12%
+ * - Vertical binding region: starts ~30% of height, ends ~80–90% of height -> 30%..85%
+ */
+const val BINDING_INSET_FRACTION: Float = 0.12f
+const val BINDING_START_Y_FRACTION: Float = 0.30f
+const val BINDING_END_Y_FRACTION: Float = 0.85f
+
 /** Resolves the wire colour to draw on a spiral binding given global binding preferences and cover colour. */
 fun resolveEffectiveBindingColor(
   bindingConfig: NotebookBindingConfig,
@@ -75,220 +90,303 @@ fun resolveEffectiveBindingColor(
   }
 
 /**
- * Runtime-rendered twin-loop (double-wire / Wire-O) physical spiral binding along the left edge.
- * Renders evenly spaced dark punched rectangular slots and pairs of rounded coated-wire arches
- * with restrained metallic/coated cylindrical shading and subtle contact shadow.
+ * Runtime-rendered spiral binding integrated directly into the notebook cover silhouette.
+ * Loops curve from the left edge of the cover through small rounded cutout holes inset at ~12%
+ * of book width, spanning ~30%–85% of book height, with subtle bevel rims, recessed cavities,
+ * soft contact shadows, and cylindrical coated/metallic wire shading.
  */
 @Composable
-fun TwinLoopSpiralBinding(
+fun IntegratedSpiralBinding(
   wireColor: Color,
-  width: Dp = 12.dp,
   modifier: Modifier = Modifier,
-  holeColor: Color = Color(0xFF1D1E20),
+  holeColor: Color = Color(0xFF141517),
 ) {
   val wireLuminance = wireColor.luminance()
   val highlightColor =
     if (wireLuminance > 0.85f) Color.White
-    else lerp(wireColor, Color.White, 0.36f)
+    else lerp(wireColor, Color.White, 0.38f)
   val undersideColor =
-    if (wireLuminance < 0.12f) lerp(wireColor, Color.Black, 0.45f)
-    else lerp(wireColor, Color.Black, 0.28f)
-  val shadowColor = Color.Black.copy(alpha = 0.26f)
-  val edgeSeamColor = Color.Black.copy(alpha = 0.18f)
+    if (wireLuminance < 0.12f) lerp(wireColor, Color.Black, 0.50f)
+    else lerp(wireColor, Color.Black, 0.32f)
+  val shadowColor = Color.Black.copy(alpha = 0.28f)
+  val holeRimLight = Color.White.copy(alpha = 0.22f)
+  val holeRimDark = Color.Black.copy(alpha = 0.38f)
 
-  Canvas(modifier = modifier.width(width).fillMaxHeight()) {
+  Canvas(modifier = modifier.fillMaxSize()) {
     val w = size.width
     val h = size.height
     if (w <= 0f || h <= 0f) return@Canvas
 
-    // Determine clean proportional count of twin-loop pairs based on rendered height
-    val approxPitch = (w * 1.18f).coerceAtLeast(10f)
-    val pairCount = (h / approxPitch).toInt().coerceIn(5, 11)
-    val topMargin = h * 0.085f
-    val usableHeight = (h - topMargin * 2f).coerceAtLeast(1f)
-    val step = if (pairCount > 1) usableHeight / (pairCount - 1) else 0f
+    val insetX = w * BINDING_INSET_FRACTION
+    val startY = h * BINDING_START_Y_FRACTION
+    val endY = h * BINDING_END_Y_FRACTION
+    val spanY = (endY - startY).coerceAtLeast(1f)
 
-    val strokePx = (w * 0.145f).coerceIn(1.5f, 3.6f)
-    val pairGap = (strokePx * 1.55f).coerceAtLeast(2.4f)
-    val holeWidth = (w * 0.24f).coerceAtLeast(2.2f)
-    val holeHeight = (strokePx * 1.35f).coerceAtLeast(2.0f)
-    val holeLeft = w - holeWidth - (w * 0.04f)
-    val loopStartX = w * 0.08f
-    val loopEndX = holeLeft + holeWidth * 0.55f
+    // Balanced loop count: 5 for compact list thumbnails, 6 for grid/preview covers.
+    val loopCount = if (h < 180f) 5 else 6
+    val step = if (loopCount > 1) spanY / (loopCount - 1) else 0f
 
-    // Subtle vertical binding seam shadow separating loops from cover face
+    // Proportional rounded cutout radius & wire gauge scaled strictly to cover width.
+    val holeRadius = (w * 0.036f).coerceIn(2.0f, 6.2f)
+    val holeCenterX = insetX
+    val strokePx = (holeRadius * 1.15f).coerceIn(2.1f, 6.4f)
+    val loopStartX = (w * 0.008f).coerceAtLeast(0.5f)
+    val loopEndX = holeCenterX + holeRadius * 0.12f
+    val archRise = (holeRadius * 1.55f).coerceAtLeast(3.2f)
+
+    // Subtle edge crease line hinting at cover thickness near the binding fold.
+    val foldX = w * 0.045f
     drawLine(
-      color = edgeSeamColor,
-      start = Offset(w - 0.8f, 0f),
-      end = Offset(w - 0.8f, h),
-      strokeWidth = 1.2f,
+      color = Color.Black.copy(alpha = 0.10f),
+      start = Offset(foldX, 0f),
+      end = Offset(foldX, h),
+      strokeWidth = 1.0f,
     )
 
-    for (i in 0 until pairCount) {
-      val centerY = topMargin + i * step
-      val offsets = floatArrayOf(-pairGap * 0.5f, pairGap * 0.5f)
+    for (i in 0 until loopCount) {
+      val centerY = startY + i * step
 
-      for (dy in offsets) {
-        val y = centerY + dy
-        // Punched rectangular slot into the binding edge
-        drawRoundRect(
-          color = holeColor,
-          topLeft = Offset(holeLeft, y - holeHeight * 0.5f),
-          size = Size(holeWidth, holeHeight),
-          cornerRadius = CornerRadius(holeHeight * 0.28f, holeHeight * 0.28f),
-        )
+      // 1. Subtle bevel ring around the punched cutout opening
+      drawCircle(
+        color = holeRimLight,
+        radius = holeRadius * 1.18f,
+        center = Offset(holeCenterX + holeRadius * 0.16f, centerY + holeRadius * 0.18f),
+      )
+      drawCircle(
+        color = holeRimDark,
+        radius = holeRadius * 1.10f,
+        center = Offset(holeCenterX - holeRadius * 0.08f, centerY - holeRadius * 0.08f),
+      )
 
-        // Slight arched double-wire path curving out over the edge
-        val archLift = strokePx * 0.42f
-        val wirePath =
-          Path().apply {
-            moveTo(loopStartX, y + archLift * 0.35f)
-            cubicTo(
-              loopStartX + (loopEndX - loopStartX) * 0.22f,
-              y - archLift,
-              loopStartX + (loopEndX - loopStartX) * 0.72f,
-              y - archLift,
-              loopEndX,
-              y,
-            )
-          }
+      // 2. Small rounded recessed cutout cavity inside the cover
+      drawCircle(
+        brush =
+          Brush.radialGradient(
+            colors = listOf(Color(0xFF0A0B0C), holeColor, Color(0xFF282B30)),
+            center = Offset(holeCenterX + holeRadius * 0.15f, centerY + holeRadius * 0.15f),
+            radius = holeRadius * 1.35f,
+          ),
+        radius = holeRadius,
+        center = Offset(holeCenterX, centerY),
+      )
 
-        // Soft cast shadow under each wire loop
-        val shadowPath =
-          Path().apply {
-            moveTo(loopStartX, y + archLift * 0.35f + strokePx * 0.65f)
-            cubicTo(
-              loopStartX + (loopEndX - loopStartX) * 0.22f,
-              y - archLift + strokePx * 0.65f,
-              loopStartX + (loopEndX - loopStartX) * 0.72f,
-              y - archLift + strokePx * 0.65f,
-              loopEndX,
-              y + strokePx * 0.55f,
-            )
-          }
-        drawPath(
-          path = shadowPath,
-          color = shadowColor,
-          style = Stroke(width = strokePx * 1.05f, cap = StrokeCap.Round),
-        )
+      // 3. Soft contact shadow cast onto the cover under the arched loop
+      val shadowPath =
+        Path().apply {
+          moveTo(loopStartX, centerY + strokePx * 0.85f)
+          cubicTo(
+            loopStartX + (loopEndX - loopStartX) * 0.20f,
+            centerY - archRise * 0.82f + strokePx * 0.95f,
+            loopStartX + (loopEndX - loopStartX) * 0.78f,
+            centerY - archRise * 0.78f + strokePx * 0.95f,
+            loopEndX,
+            centerY + strokePx * 0.45f,
+          )
+        }
+      drawPath(
+        path = shadowPath,
+        color = shadowColor,
+        style = Stroke(width = strokePx * 1.08f, cap = StrokeCap.Round),
+      )
 
-        // Underside rim for cylindrical depth
-        drawPath(
-          path = wirePath,
-          color = undersideColor,
-          style = Stroke(width = strokePx * 1.12f, cap = StrokeCap.Round),
-        )
+      // 4. Rounded spiral wire path curving from the cover edge directly into the cutout
+      val wirePath =
+        Path().apply {
+          moveTo(loopStartX, centerY + strokePx * 0.28f)
+          cubicTo(
+            loopStartX + (loopEndX - loopStartX) * 0.18f,
+            centerY - archRise,
+            loopStartX + (loopEndX - loopStartX) * 0.82f,
+            centerY - archRise,
+            loopEndX,
+            centerY + holeRadius * 0.05f,
+          )
+        }
 
-        // Main coated wire body
-        drawPath(
-          path = wirePath,
-          color = wireColor,
-          style = Stroke(width = strokePx * 0.88f, cap = StrokeCap.Round),
-        )
+      // Underside cylindrical depth
+      drawPath(
+        path = wirePath,
+        color = undersideColor,
+        style = Stroke(width = strokePx * 1.14f, cap = StrokeCap.Round),
+      )
 
-        // Restrained metallic/coated top sheen highlight
-        val sheenPath =
-          Path().apply {
-            moveTo(loopStartX + (loopEndX - loopStartX) * 0.14f, y - archLift * 0.38f)
-            cubicTo(
-              loopStartX + (loopEndX - loopStartX) * 0.35f,
-              y - archLift * 1.08f,
-              loopStartX + (loopEndX - loopStartX) * 0.62f,
-              y - archLift * 1.08f,
-              loopStartX + (loopEndX - loopStartX) * 0.82f,
-              y - archLift * 0.35f,
-            )
-          }
-        drawPath(
-          path = sheenPath,
-          color = highlightColor.copy(alpha = 0.72f),
-          style = Stroke(width = (strokePx * 0.34f).coerceAtLeast(0.8f), cap = StrokeCap.Round),
-        )
-      }
-    }
-  }
-}
+      // Main coated/metallic wire body
+      drawPath(
+        path = wirePath,
+        color = wireColor,
+        style = Stroke(width = strokePx * 0.86f, cap = StrokeCap.Round),
+      )
 
-/**
- * Legacy-compatible alias delegating to [TwinLoopSpiralBinding] so any existing callers stay valid.
- */
-@Composable
-fun MetallicSpineBinding(
-  baseColor: Color,
-  width: Dp = 10.dp,
-  modifier: Modifier = Modifier,
-) {
-  TwinLoopSpiralBinding(
-    wireColor = baseColor,
-    width = width,
-    modifier = modifier,
-  )
-}
+      // Restrained sheen highlight curving along top of wire
+      val sheenPath =
+        Path().apply {
+          moveTo(loopStartX + (loopEndX - loopStartX) * 0.16f, centerY - archRise * 0.48f)
+          cubicTo(
+            loopStartX + (loopEndX - loopStartX) * 0.36f,
+            centerY - archRise * 0.92f,
+            loopStartX + (loopEndX - loopStartX) * 0.64f,
+            centerY - archRise * 0.92f,
+            loopStartX + (loopEndX - loopStartX) * 0.84f,
+            centerY - archRise * 0.40f,
+          )
+        }
+      drawPath(
+        path = sheenPath,
+        color = highlightColor.copy(alpha = 0.72f),
+        style = Stroke(width = (strokePx * 0.32f).coerceAtLeast(0.8f), cap = StrokeCap.Round),
+      )
 
-/**
- * Consistent v3.0.2 locked notebook cover overlay:
- * - Translucent veil strictly at 0.12 opacity (within 0.10–0.15) preserving recognisable artwork
- * - Horizontal, bold "LOCKED" label
- * - Adaptive contrast: dark text on light covers, white text on dark covers
- * - Optional spiral binding remains rendered outside/beside this overlay
- */
-@Composable
-fun LockedNotebookOverlay(
-  isLightCover: Boolean,
-  modifier: Modifier = Modifier,
-  hasCoverImage: Boolean = true,
-  fontSize: TextUnit = 11.sp,
-  letterSpacing: TextUnit = 1.6.sp,
-  badgeModifier: Modifier = Modifier,
-  labelModifier: Modifier = Modifier,
-) {
-  val veilColor =
-    if (!hasCoverImage) Color.Transparent
-    else if (isLightCover) Color.White.copy(alpha = LOCKED_COVER_OVERLAY_ALPHA)
-    else Color.Black.copy(alpha = LOCKED_COVER_OVERLAY_ALPHA)
-
-  val textColor = if (isLightCover) Color(0xFF141416) else Color.White
-  val chipBg =
-    if (isLightCover) Color.White.copy(alpha = 0.42f) else Color.Black.copy(alpha = 0.34f)
-  val chipBorder =
-    if (isLightCover) Color(0xFF141416).copy(alpha = 0.18f) else Color.White.copy(alpha = 0.24f)
-
-  Box(
-    modifier = modifier.fillMaxSize().background(veilColor),
-    contentAlignment = Alignment.Center,
-  ) {
-    Surface(
-      shape = RoundedCornerShape(4.dp),
-      color = chipBg,
-      border = BorderStroke(0.75.dp, chipBorder),
-      modifier = badgeModifier.padding(horizontal = 4.dp),
-    ) {
-      Text(
-        text = "LOCKED",
-        color = textColor,
-        fontSize = fontSize,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = letterSpacing,
-        maxLines = 1,
-        softWrap = false,
-        textAlign = TextAlign.Center,
-        modifier = labelModifier.padding(horizontal = 6.dp, vertical = 2.dp),
+      // 5. Subtle recessed shadow tip where the wire plunges into the cutout hole
+      drawCircle(
+        color = Color.Black.copy(alpha = 0.42f),
+        radius = holeRadius * 0.55f,
+        center = Offset(holeCenterX + holeRadius * 0.08f, centerY + holeRadius * 0.22f),
       )
     }
   }
 }
 
 /**
+ * Legacy-compatible alias delegating to [IntegratedSpiralBinding].
+ */
+@Composable
+fun TwinLoopSpiralBinding(
+  wireColor: Color,
+  @Suppress("UNUSED_PARAMETER") width: Dp = 12.dp,
+  modifier: Modifier = Modifier,
+  holeColor: Color = Color(0xFF141517),
+) {
+  IntegratedSpiralBinding(
+    wireColor = wireColor,
+    modifier = modifier,
+    holeColor = holeColor,
+  )
+}
+
+/**
+ * Legacy-compatible alias delegating to [IntegratedSpiralBinding].
+ */
+@Composable
+fun MetallicSpineBinding(
+  baseColor: Color,
+  @Suppress("UNUSED_PARAMETER") width: Dp = 10.dp,
+  modifier: Modifier = Modifier,
+) {
+  IntegratedSpiralBinding(
+    wireColor = baseColor,
+    modifier = modifier,
+  )
+}
+
+/**
+ * Consistent v3.0.2 locked notebook cover overlay (Option A — vertical LOCKED typography):
+ * - Translucent veil strictly at 0.12 opacity (within 0.10–0.15) preserving recognisable artwork
+ * - Prominent vertical bold "L / O / C / K / E / D" typography with no badge/box/border
+ * - Adaptive contrast: dark ink on light covers, white ink on dark covers
+ * - Optional integrated spiral binding remains visible along the left inset
+ */
+@Composable
+fun LockedNotebookOverlay(
+  isLightCover: Boolean,
+  modifier: Modifier = Modifier,
+  hasCoverImage: Boolean = true,
+  fontSize: TextUnit = 15.sp,
+  letterSpacing: TextUnit = 0.sp,
+  badgeModifier: Modifier = Modifier,
+  labelModifier: Modifier = Modifier,
+) {
+  val rimEnabled = LocalNotebookRimEnabled.current
+  val veilColor =
+    if (!hasCoverImage) Color.Transparent
+    else if (isLightCover) Color.White.copy(alpha = LOCKED_COVER_OVERLAY_ALPHA)
+    else Color.Black.copy(alpha = LOCKED_COVER_OVERLAY_ALPHA)
+
+  val textColor =
+    if (isLightCover) Color(0xFF141416).copy(alpha = 0.90f)
+    else Color.White.copy(alpha = 0.94f)
+  val textShadow =
+    if (isLightCover) {
+      Shadow(color = Color.White.copy(alpha = 0.30f), offset = Offset(0f, 0.5f), blurRadius = 2.5f)
+    } else {
+      Shadow(color = Color.Black.copy(alpha = 0.34f), offset = Offset(0f, 0.75f), blurRadius = 3.5f)
+    }
+
+  BoxWithConstraints(
+    modifier =
+      modifier
+        .fillMaxSize()
+        .background(veilColor)
+        .semantics { contentDescription = "Locked" },
+    contentAlignment = Alignment.Center,
+  ) {
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    // Scale proportionally to cover height while accounting for system fontScale so all 6 letters stay unclipped.
+    val baseHeightFractionSp = (maxHeight.value * 0.088f).coerceIn(7.5f, 20f)
+    val maxFittingSp = ((maxHeight.value * 0.78f) / 6.2f).coerceAtLeast(7.0f)
+    val scaledSp =
+      (minOf(baseHeightFractionSp, maxFittingSp) / fontScale).coerceIn(7.0f, 20f).let { scaled ->
+        if (fontSize.value > 0f && maxHeight.value < 100f) minOf(scaled, fontSize.value.coerceAtLeast(7.0f))
+        else scaled
+      }
+    val computedFontSize = scaledSp.sp
+    val bindingShift = if (rimEnabled) maxWidth * (BINDING_INSET_FRACTION * 0.75f) else 0.dp
+    val verticalPadding = (maxHeight * 0.08f).coerceIn(2.dp, 16.dp)
+
+    Box(
+      modifier =
+        badgeModifier
+          .fillMaxHeight()
+          .padding(start = bindingShift, top = verticalPadding, bottom = verticalPadding),
+      contentAlignment = Alignment.Center,
+    ) {
+      Column(
+        modifier = labelModifier.fillMaxHeight().widthIn(min = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly,
+      ) {
+        val letters = listOf("L", "O", "C", "K", "E", "D")
+        val letterStyle =
+          TextStyle(
+            color = textColor,
+            fontSize = computedFontSize,
+            lineHeight = computedFontSize,
+            fontWeight = FontWeight.ExtraBold,
+            // Single glyph per row: avoid trailing letterSpacing which shifts characters off-center.
+            letterSpacing = if (letterSpacing.value < 0f) letterSpacing else 0.sp,
+            shadow = textShadow,
+            textAlign = TextAlign.Center,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+          )
+        for (ch in letters) {
+          Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = ch,
+              style = letterStyle,
+              maxLines = 1,
+              softWrap = false,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
  * Unified miniature diary book silhouette used across List views (All, Notes, Journals,
- * Favourites, Affirmations). Decouples natural cover artwork from the optional runtime-rendered
- * twin-loop spiral binding controlled by [showRim] / [LocalNotebookBindingConfig].
+ * Favourites, Affirmations). Renders:
+ * NaturalCoverArtwork + IntegratedBindingCutouts + SpiralLoops + SubtleDepthAndShadows
+ * inside the cover silhouette when [showRim] is enabled; pure natural cover when OFF.
  */
 @Composable
 fun MiniatureDiaryBookCover(
   spineColor: Color,
   coverBackground: Color,
   modifier: Modifier = Modifier,
-  spineWidth: Dp = 10.dp,
+  @Suppress("UNUSED_PARAMETER") spineWidth: Dp = 10.dp,
   spineModifier: Modifier = Modifier,
   showRim: Boolean = LocalNotebookRimEnabled.current,
   coverAverageArgb: Int? = null,
@@ -302,53 +400,35 @@ fun MiniatureDiaryBookCover(
       coverAverageArgb = coverAverageArgb,
     )
 
-  if (!showRim) {
-    Surface(
-      shape = MiniatureRimlessBookShape,
-      color = coverBackground,
-      border = null,
-      shadowElevation = 0.dp,
-      tonalElevation = 0.dp,
-      modifier = modifier,
+  Surface(
+    shape = if (showRim) MiniatureBookShape else MiniatureRimlessBookShape,
+    color = coverBackground,
+    border = if (showRim) BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+    shadowElevation = if (showRim) 2.dp else 0.dp,
+    tonalElevation = 0.dp,
+    modifier = modifier,
+  ) {
+    Box(
+      modifier = Modifier.fillMaxSize().background(coverBackground),
+      contentAlignment = Alignment.Center,
     ) {
-      Box(
-        modifier = Modifier.fillMaxSize().background(coverBackground),
-        contentAlignment = Alignment.Center,
-        content = coverContent,
-      )
-    }
-    return
-  }
-
-  Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-    TwinLoopSpiralBinding(
-      wireColor = effectiveWireColor,
-      width = spineWidth,
-      modifier = spineModifier,
-    )
-    Surface(
-      shape = MiniatureBookShape,
-      color = coverBackground,
-      border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
-      shadowElevation = 2.dp,
-      tonalElevation = 0.dp,
-      modifier = Modifier.weight(1f).fillMaxHeight(),
-    ) {
-      Box(
-        modifier = Modifier.fillMaxSize().background(coverBackground),
-        contentAlignment = Alignment.Center,
-      ) {
-        coverContent()
+      coverContent()
+      if (showRim) {
         Box(
           modifier =
-            Modifier.width(2.dp)
-              .fillMaxHeight()
-              .align(Alignment.CenterEnd)
+            Modifier.fillMaxSize()
               .background(
                 Brush.horizontalGradient(
-                  listOf(Color.Transparent, Color.White.copy(alpha = 0.14f))
+                  0f to Color.Black.copy(alpha = 0.08f),
+                  0.10f to Color.Transparent,
+                  0.96f to Color.Transparent,
+                  1f to Color.White.copy(alpha = 0.14f),
                 )
               )
+        )
+        IntegratedSpiralBinding(
+          wireColor = effectiveWireColor,
+          modifier = spineModifier,
         )
       }
     }
@@ -357,15 +437,16 @@ fun MiniatureDiaryBookCover(
 
 /**
  * Unified miniature diary card frame used across Grid views (All, Notes, Journals, Favourites,
- * Affirmations) and Minalog Covers gallery. Decouples natural cover artwork from the optional
- * runtime-rendered twin-loop spiral binding controlled by [showRim] / [LocalNotebookBindingConfig].
+ * Affirmations) and Minalog Covers gallery. Renders:
+ * NaturalCoverArtwork + IntegratedBindingCutouts + SpiralLoops + SubtleDepthAndShadows
+ * inside the cover silhouette when [showRim] is enabled; pure natural cover when OFF.
  */
 @Composable
 fun MiniatureDiaryGridFrame(
   spineColor: Color,
   containerColor: Color,
   modifier: Modifier = Modifier,
-  spineWidth: Dp = 13.dp,
+  @Suppress("UNUSED_PARAMETER") spineWidth: Dp = 13.dp,
   spineModifier: Modifier = Modifier,
   showRim: Boolean = LocalNotebookRimEnabled.current,
   coverAverageArgb: Int? = null,
@@ -379,46 +460,32 @@ fun MiniatureDiaryGridFrame(
       coverAverageArgb = coverAverageArgb,
     )
 
-  if (!showRim) {
-    Surface(
-      shape = MiniatureRimlessGridBookShape,
-      color = containerColor,
-      border = null,
-      tonalElevation = 0.dp,
-      shadowElevation = 0.dp,
-      modifier = modifier,
-    ) {
-      Box(modifier = Modifier.fillMaxSize(), content = content)
-    }
-    return
-  }
-
-  Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-    TwinLoopSpiralBinding(
-      wireColor = effectiveWireColor,
-      width = spineWidth,
-      modifier = spineModifier,
-    )
-    Surface(
-      shape = MiniatureGridBookShape,
-      color = containerColor,
-      border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
-      tonalElevation = 0.dp,
-      shadowElevation = 3.dp,
-      modifier = Modifier.weight(1f).fillMaxHeight(),
-    ) {
-      Box(modifier = Modifier.fillMaxSize()) {
-        content()
+  Surface(
+    shape = if (showRim) MiniatureGridBookShape else MiniatureRimlessGridBookShape,
+    color = containerColor,
+    border = if (showRim) BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+    tonalElevation = 0.dp,
+    shadowElevation = if (showRim) 3.dp else 0.dp,
+    modifier = modifier,
+  ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+      content()
+      if (showRim) {
         Box(
           modifier =
-            Modifier.width(3.dp)
-              .fillMaxHeight()
-              .align(Alignment.CenterEnd)
+            Modifier.fillMaxSize()
               .background(
                 Brush.horizontalGradient(
-                  listOf(Color.Transparent, Color.White.copy(alpha = 0.16f))
+                  0f to Color.Black.copy(alpha = 0.08f),
+                  0.11f to Color.Transparent,
+                  0.95f to Color.Transparent,
+                  1f to Color.White.copy(alpha = 0.16f),
                 )
               )
+        )
+        IntegratedSpiralBinding(
+          wireColor = effectiveWireColor,
+          modifier = spineModifier,
         )
       }
     }

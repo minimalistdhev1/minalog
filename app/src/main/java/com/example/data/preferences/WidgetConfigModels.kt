@@ -41,6 +41,7 @@ enum class WidgetColorPreset(val argb: Int, val label: String) {
   WHITE(Color.WHITE, "White"),
   BLACK(Color.BLACK, "Black"),
   BLUE(0xFF2563EB.toInt(), "Blue"),
+  RAINBOW_POP(com.example.ui.components.RAINBOW_POP_SENTINEL_ARGB, "Rainbow Pop"),
   CUSTOM(Color.WHITE, "Custom");
 
   companion object {
@@ -267,6 +268,7 @@ data class WidgetDefaultsConfig(
         WidgetColorPreset.WHITE -> WidgetColorPreset.WHITE.argb
         WidgetColorPreset.BLACK -> WidgetColorPreset.BLACK.argb
         WidgetColorPreset.BLUE -> WidgetColorPreset.BLUE.argb
+        WidgetColorPreset.RAINBOW_POP -> WidgetColorPreset.RAINBOW_POP.argb
         WidgetColorPreset.CUSTOM -> customColorArgb
       }
 }
@@ -294,6 +296,7 @@ data class WidgetInstanceConfig(
         WidgetColorPreset.WHITE -> WidgetColorPreset.WHITE.argb
         WidgetColorPreset.BLACK -> WidgetColorPreset.BLACK.argb
         WidgetColorPreset.BLUE -> WidgetColorPreset.BLUE.argb
+        WidgetColorPreset.RAINBOW_POP -> WidgetColorPreset.RAINBOW_POP.argb
         WidgetColorPreset.CUSTOM -> customColorArgb
       }
 }

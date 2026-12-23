@@ -22,10 +22,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+import com.example.data.preferences.AffirmationScheduleConfig
+import com.example.widget.AffirmationScheduleEngine
+
 data class AffirmationsUiState(
   val affirmations: List<NoteEntity> = emptyList(),
   val selectedAffirmationId: Long? = null,
   val selectedAffirmation: NoteEntity? = null,
+  val scheduleConfig: AffirmationScheduleConfig = AffirmationScheduleConfig(),
+  val scheduleSubtitle: String = "Your daily reminder · 06:00",
   val selectedInspirationCategory: InspirationCategory = InspirationCategory.AFFIRMATIONS,
   val randomSuggestion: String? = null,
   val randomSuggestionCategory: InspirationCategory = InspirationCategory.AFFIRMATIONS,
@@ -56,24 +61,24 @@ class AffirmationsViewModel(
     combine(
         combine(
           noteRepository.observeNotes(NoteFilter.AFFIRMATIONS, ""),
-          preferencesRepository.selectedAffirmationId,
+          preferencesRepository.affirmationScheduleConfig,
           pendingDeletionManager.pendingDeletedNoteIds,
-        ) { affirmations, selectedId, pendingDeletedIds ->
-          Triple(affirmations, selectedId, pendingDeletedIds)
+        ) { affirmations, scheduleCfg, pendingDeletedIds ->
+          Triple(affirmations, scheduleCfg, pendingDeletedIds)
         },
         suggestionState,
         pendingDeletionManager.activeUndoEvent,
         statusMessage,
         errorMessage,
-      ) { (affirmations, selectedId, pendingDeletedIds), suggestion, undoEvent, status, error ->
+      ) { (affirmations, scheduleCfg, pendingDeletedIds), suggestion, undoEvent, status, error ->
         val visibleAffirmations = affirmations.filterNot { it.id in pendingDeletedIds }
-        val resolvedSelected =
-          selectedId?.let { id -> visibleAffirmations.firstOrNull { it.id == id } }
-            ?: visibleAffirmations.firstOrNull()
+        val eval = AffirmationScheduleEngine.evaluate(visibleAffirmations, scheduleCfg)
         AffirmationsUiState(
           affirmations = visibleAffirmations,
-          selectedAffirmationId = resolvedSelected?.id,
-          selectedAffirmation = resolvedSelected,
+          selectedAffirmationId = eval.activeAffirmation?.id,
+          selectedAffirmation = eval.activeAffirmation,
+          scheduleConfig = scheduleCfg,
+          scheduleSubtitle = eval.subtitle,
           selectedInspirationCategory = suggestion.selectedCategory,
           randomSuggestion = suggestion.text,
           randomSuggestionCategory = suggestion.suggestionCategory,
@@ -93,7 +98,61 @@ class AffirmationsViewModel(
       if (!note.isDailyAffirmation) {
         noteRepository.toggleDailyAffirmation(note.id, true)
       }
+      val currentCfg = preferencesRepository.affirmationScheduleConfig.first()
+      val updatedCfg =
+        currentCfg.copy(
+          dailyAffirmationId = note.id,
+          activeAffirmationId = note.id,
+        )
+      preferencesRepository.setAffirmationScheduleConfig(updatedCfg)
       preferencesRepository.setSelectedAffirmationId(note.id)
+      onWidgetDataChanged()
+    }
+  }
+
+  fun updateScheduleConfig(config: AffirmationScheduleConfig) {
+    viewModelScope.launch {
+      val affirmations = noteRepository.getActiveAffirmationsOnce()
+      val eval = AffirmationScheduleEngine.evaluate(affirmations, config)
+      preferencesRepository.setAffirmationScheduleConfig(eval.updatedConfig)
+      preferencesRepository.setSelectedAffirmationId(eval.activeAffirmation?.id)
+      onWidgetDataChanged()
+    }
+  }
+
+  fun shuffleNow() {
+    viewModelScope.launch {
+      val affirmations = noteRepository.getActiveAffirmationsOnce()
+      val currentCfg = preferencesRepository.affirmationScheduleConfig.first()
+      val shuffled = AffirmationScheduleEngine.shuffleNow(affirmations, currentCfg) ?: return@launch
+      preferencesRepository.setAffirmationScheduleConfig(shuffled.updatedConfig)
+      preferencesRepository.setSelectedAffirmationId(shuffled.activeAffirmation?.id)
+      onWidgetDataChanged()
+    }
+  }
+
+  fun toggleAffirmationEnabled(note: NoteEntity) {
+    viewModelScope.launch {
+      noteRepository.updateAffirmationEnabled(note.id, !note.affirmationEnabled)
+      onWidgetDataChanged()
+    }
+  }
+
+  fun updateAffirmationCover(noteId: Long, assetUri: String?) {
+    viewModelScope.launch {
+      noteRepository.updateWallpaperPath(noteId, assetUri)
+      onWidgetDataChanged()
+    }
+  }
+
+  fun updateAffirmationAppearance(
+    noteId: Long,
+    fontFamily: String?,
+    alignment: String?,
+    textColorArgb: Int?,
+  ) {
+    viewModelScope.launch {
+      noteRepository.updateAffirmationAppearance(noteId, fontFamily, alignment, textColorArgb)
       onWidgetDataChanged()
     }
   }
@@ -113,14 +172,14 @@ class AffirmationsViewModel(
       onCommitDelete = {
         val currentSelectedId = preferencesRepository.selectedAffirmationId.first()
         noteRepository
-          .deleteNote(note.id)
+          .moveNoteToTrash(note.id)
           .onSuccess {
             if (currentSelectedId == note.id) {
               preferencesRepository.setSelectedAffirmationId(null)
             }
             onWidgetDataChanged()
           }
-          .onFailure { errorMessage.value = "Could not delete affirmation." }
+          .onFailure { errorMessage.value = "Could not move affirmation to Trash." }
       },
     )
   }

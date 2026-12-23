@@ -406,23 +406,15 @@ class JournalLibraryViewModel(
     pendingDeletionManager.scheduleJournalDeletion(
       journalId = item.id,
       onCommitDelete = {
-        val existing = journalRepository.getJournalById(item.id).getOrNull()
         val storedLastId = preferencesRepository.lastOpenedJournalId.first()
         journalRepository
-          .deleteJournal(item.id)
+          .moveJournalToTrash(item.id)
           .onSuccess {
-            val coverPath = existing?.coverImagePath
-            if (
-              !coverPath.isNullOrBlank() &&
-                !journalRepository.isCoverPathReferencedElsewhere(coverPath, item.id)
-            ) {
-              LocalImageStorageHelper.deleteJournalCoverFile(coverPath)
-            }
             if (storedLastId == item.id) {
               preferencesRepository.setLastOpenedJournalId(null)
             }
           }
-          .onFailure { errorMessage.value = "Could not delete journal." }
+          .onFailure { errorMessage.value = "Could not move journal to Trash." }
       },
     )
   }

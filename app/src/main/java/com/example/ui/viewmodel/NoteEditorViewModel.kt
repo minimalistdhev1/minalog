@@ -64,6 +64,7 @@ data class NoteEditorUiState(
   val createdAt: Long? = null,
   val updatedAt: Long? = null,
   val wallpaperPath: String? = null,
+  val textColorArgb: Int? = null,
   val isFavourite: Boolean = false,
   val isDailyAffirmation: Boolean = false,
   val isSelectedDailyAffirmation: Boolean = false,
@@ -210,6 +211,7 @@ class NoteEditorViewModel(
                       createdAt = note.createdAt,
                       updatedAt = note.updatedAt,
                       wallpaperPath = note.wallpaperPath,
+                      textColorArgb = note.textColorArgb,
                       isFavourite = note.isFavourite,
                       isDailyAffirmation = false,
                       isSelectedDailyAffirmation = false,
@@ -231,6 +233,7 @@ class NoteEditorViewModel(
                   createdAt = note.createdAt,
                   updatedAt = note.updatedAt,
                   wallpaperPath = note.wallpaperPath,
+                  textColorArgb = note.textColorArgb,
                   isFavourite = note.isFavourite,
                   isDailyAffirmation = false,
                   isSelectedDailyAffirmation = false,
@@ -250,6 +253,7 @@ class NoteEditorViewModel(
                   createdAt = note.createdAt,
                   updatedAt = note.updatedAt,
                   wallpaperPath = note.wallpaperPath,
+                  textColorArgb = note.textColorArgb,
                   isFavourite = note.isFavourite,
                   isDailyAffirmation = note.isDailyAffirmation,
                   isSelectedDailyAffirmation = note.isDailyAffirmation && selectedId == note.id,
@@ -451,6 +455,17 @@ class NoteEditorViewModel(
         .onFailure {
           _uiState.update { it.copy(errorMessage = "Unable to update note wallpaper.") }
         }
+    }
+  }
+
+  fun updateTextColor(colorArgb: Int?) {
+    viewModelScope.launch {
+      val id = _uiState.value.noteId
+      _uiState.update { it.copy(textColorArgb = colorArgb) }
+      if (id != null) {
+        noteRepository.updateTextColor(id, colorArgb)
+      }
+      onWidgetDataChanged()
     }
   }
 
@@ -1068,18 +1083,10 @@ class NoteEditorViewModel(
           return@withLock
         }
         val commitDelete: suspend () -> Unit = {
-          val existing = noteRepository.getNoteById(id).getOrNull()
           val currentSelectedId = preferencesRepository.selectedAffirmationId.first()
           noteRepository
-            .deleteNote(id)
+            .moveNoteToTrash(id)
             .onSuccess {
-              val wp = existing?.wallpaperPath
-              if (
-                !wp.isNullOrBlank() &&
-                  !noteRepository.isWallpaperPathReferencedElsewhere(wp, id)
-              ) {
-                LocalImageStorageHelper.deleteNoteWallpaperFile(wp)
-              }
               securityManager?.lockItem(ProtectedScope.NOTE, id)
               if (currentSelectedId == id) {
                 preferencesRepository.setSelectedAffirmationId(null)

@@ -106,7 +106,14 @@ object BackupJsonCodec {
           put("encryptionVersion", note.encryptionVersion)
           if (noteWallpaperArchivePath != null) {
             put("wallpaperArchivePath", noteWallpaperArchivePath)
+          } else if (note.wallpaperPath?.startsWith("asset://") == true) {
+            put("wallpaperAssetUri", note.wallpaperPath)
           }
+          if (note.deletedAt != null) put("deletedAt", note.deletedAt)
+          if (note.textColorArgb != null) put("textColorArgb", note.textColorArgb)
+          if (note.affirmationFontFamily != null) put("affirmationFontFamily", note.affirmationFontFamily)
+          if (note.affirmationAlignment != null) put("affirmationAlignment", note.affirmationAlignment)
+          put("affirmationEnabled", note.affirmationEnabled)
         }
       )
     }
@@ -121,6 +128,8 @@ object BackupJsonCodec {
           put("title", journal.title)
           if (coverArchivePath != null) {
             put("coverArchivePath", coverArchivePath)
+          } else if (journal.coverImagePath?.startsWith("asset://") == true) {
+            put("coverAssetUri", journal.coverImagePath)
           }
           put("isProtected", journal.isProtected)
           if (journal.encryptedMetadata != null) {
@@ -133,6 +142,8 @@ object BackupJsonCodec {
           put("isFavourite", journal.isFavourite)
           put("createdAt", journal.createdAt)
           put("updatedAt", journal.updatedAt)
+          if (journal.deletedAt != null) put("deletedAt", journal.deletedAt)
+          if (journal.textColorArgb != null) put("textColorArgb", journal.textColorArgb)
         }
       )
     }
@@ -247,6 +258,15 @@ object BackupJsonCodec {
         put("widgetDefaultsFontFamily", prefs.widgetDefaultsFontFamily)
         put("widgetDefaultsLayoutPreset", prefs.widgetDefaultsLayoutPreset)
         put("widgetDefaultsAppearanceMode", prefs.widgetDefaultsAppearanceMode)
+        if (prefs.savedCustomTextColorsHex.isNotEmpty()) {
+          put("savedCustomTextColorsHex", JSONArray(prefs.savedCustomTextColorsHex))
+        }
+        if (prefs.affirmationHeaderTextColorArgb != null) {
+          put("affirmationHeaderTextColorArgb", prefs.affirmationHeaderTextColorArgb)
+        }
+        if (!prefs.affirmationHeaderCoverAssetUri.isNullOrBlank()) {
+          put("affirmationHeaderCoverAssetUri", prefs.affirmationHeaderCoverAssetUri)
+        }
       },
     )
 
@@ -281,7 +301,12 @@ object BackupJsonCodec {
               encryptedTitle = obj.optNullableString("encryptedTitle"),
               encryptedContent = obj.optNullableString("encryptedContent"),
               encryptionVersion = obj.optInt("encryptionVersion", 0),
-              wallpaperPath = null,
+              wallpaperPath = obj.optNullableString("wallpaperAssetUri"),
+              deletedAt = obj.optNullableLong("deletedAt"),
+              textColorArgb = obj.optNullableInt("textColorArgb"),
+              affirmationFontFamily = obj.optNullableString("affirmationFontFamily"),
+              affirmationAlignment = obj.optNullableString("affirmationAlignment"),
+              affirmationEnabled = obj.optBoolean("affirmationEnabled", true),
             )
           )
         }
@@ -307,7 +332,7 @@ object BackupJsonCodec {
             JournalEntity(
               id = id,
               title = obj.optString("title", ""),
-              coverImagePath = null,
+              coverImagePath = obj.optNullableString("coverAssetUri"),
               isProtected = obj.optBoolean("isProtected", false),
               encryptedMetadata = obj.optNullableString("encryptedMetadata"),
               encryptionVersion = obj.optInt("encryptionVersion", 0),
@@ -317,6 +342,8 @@ object BackupJsonCodec {
               isFavourite = obj.optBoolean("isFavourite", false),
               createdAt = obj.getLong("createdAt"),
               updatedAt = obj.getLong("updatedAt"),
+              deletedAt = obj.optNullableLong("deletedAt"),
+              textColorArgb = obj.optNullableInt("textColorArgb"),
             )
           )
         }
@@ -464,6 +491,14 @@ object BackupJsonCodec {
         widgetDefaultsLayoutPreset = prefsObj.optString("widgetDefaultsLayoutPreset", "DEFAULT"),
         widgetDefaultsAppearanceMode =
           prefsObj.optString("widgetDefaultsAppearanceMode", "NO_BACKGROUND"),
+        savedCustomTextColorsHex =
+          prefsObj.optJSONArray("savedCustomTextColorsHex")?.let { arr ->
+            List(arr.length()) { idx -> arr.optString(idx, "") }.filter { it.isNotBlank() }
+          } ?: emptyList(),
+        affirmationHeaderTextColorArgb =
+          prefsObj.optNullableInt("affirmationHeaderTextColorArgb"),
+        affirmationHeaderCoverAssetUri =
+          prefsObj.optNullableString("affirmationHeaderCoverAssetUri"),
       )
 
     return DecodedPayload(
@@ -487,5 +522,15 @@ object BackupJsonCodec {
   private fun JSONObject.optNullableString(key: String): String? {
     if (!has(key) || isNull(key)) return null
     return optString(key, "").takeIf { it.isNotBlank() }
+  }
+
+  private fun JSONObject.optNullableLong(key: String): Long? {
+    if (!has(key) || isNull(key)) return null
+    return optLong(key)
+  }
+
+  private fun JSONObject.optNullableInt(key: String): Int? {
+    if (!has(key) || isNull(key)) return null
+    return optInt(key)
   }
 }

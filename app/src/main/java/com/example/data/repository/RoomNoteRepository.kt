@@ -94,6 +94,44 @@ class RoomNoteRepository(
       }
     }
 
+  override suspend fun moveNoteToTrash(id: Long, deletedAtEpochMs: Long): Result<Unit> =
+    withContext(ioDispatcher) {
+      runCatching {
+        val rows = noteDao.softDeleteNote(id, deletedAtEpochMs)
+        check(rows > 0) { "Note with id=$id no longer exists." }
+      }
+    }
+
+  override suspend fun restoreNoteFromTrash(id: Long): Result<Unit> =
+    withContext(ioDispatcher) {
+      runCatching {
+        val rows = noteDao.restoreNote(id)
+        check(rows > 0) { "Note with id=$id no longer exists." }
+      }
+    }
+
+  override fun observeTrashedNotes(): Flow<List<NoteEntity>> =
+    noteDao.observeTrashedNotes().catch { emit(emptyList()) }.flowOn(ioDispatcher)
+
+  override suspend fun purgeExpiredTrashedNotes(cutoffEpochMs: Long): Result<Int> =
+    withContext(ioDispatcher) {
+      runCatching {
+        val expired = noteDao.getExpiredTrashedNotes(cutoffEpochMs)
+        var removed = 0
+        expired.forEach { note ->
+          audioAttachmentRepository?.deleteAllForNote(note.id)
+          removed += noteDao.deleteNoteAndProtection(note.id)
+        }
+        removed
+      }
+    }
+
+  override suspend fun getActiveAffirmationsOnce(): List<NoteEntity> =
+    withContext(ioDispatcher) {
+      runCatching { noteDao.getAffirmationNotesOnce().filter { it.deletedAt == null && !it.isProtected } }
+        .getOrDefault(emptyList())
+    }
+
   override suspend fun toggleFavourite(id: Long, isFavourite: Boolean): Result<Unit> =
     withContext(ioDispatcher) {
       runCatching {
@@ -112,6 +150,41 @@ class RoomNoteRepository(
         noteDao.updateAffirmationStatus(
           id = id,
           isDailyAffirmation = isDailyAffirmation,
+          updatedAt = System.currentTimeMillis(),
+        )
+        Unit
+      }
+    }
+
+  override suspend fun updateAffirmationEnabled(id: Long, enabled: Boolean): Result<Unit> =
+    withContext(ioDispatcher) {
+      runCatching {
+        noteDao.updateAffirmationEnabled(id, enabled, System.currentTimeMillis())
+        Unit
+      }
+    }
+
+  override suspend fun updateTextColor(id: Long, textColorArgb: Int?): Result<Unit> =
+    withContext(ioDispatcher) {
+      runCatching {
+        noteDao.updateTextColor(id, textColorArgb, System.currentTimeMillis())
+        Unit
+      }
+    }
+
+  override suspend fun updateAffirmationAppearance(
+    id: Long,
+    fontFamily: String?,
+    alignment: String?,
+    textColorArgb: Int?,
+  ): Result<Unit> =
+    withContext(ioDispatcher) {
+      runCatching {
+        noteDao.updateAffirmationAppearance(
+          id = id,
+          fontFamily = fontFamily,
+          alignment = alignment,
+          textColorArgb = textColorArgb,
           updatedAt = System.currentTimeMillis(),
         )
         Unit
@@ -152,12 +225,18 @@ class RoomNoteRepository(
             val selected =
               selectedAffirmationId
                 ?.let { id -> noteDao.getNoteById(id) }
-                ?.takeIf { it.isDailyAffirmation && !it.isProtected }
-            selected ?: noteDao.getAffirmationNotesOnce().firstOrNull { !it.isProtected }
+                ?.takeIf { it.deletedAt == null && it.isDailyAffirmation && !it.isProtected && it.affirmationEnabled }
+            selected
+              ?: noteDao.getAffirmationNotesOnce().firstOrNull {
+                it.deletedAt == null && !it.isProtected && it.affirmationEnabled
+              }
+              ?: noteDao.getAffirmationNotesOnce().firstOrNull { it.deletedAt == null && !it.isProtected }
           }
           WidgetSourceMode.SPECIFIC_NOTE -> {
-            // Never expose protected notes on home-screen widgets or previews
-            specificNoteId?.let { id -> noteDao.getNoteById(id) }?.takeIf { !it.isProtected }
+            // Never expose protected or trashed notes on home-screen widgets or previews
+            specificNoteId
+              ?.let { id -> noteDao.getNoteById(id) }
+              ?.takeIf { it.deletedAt == null && !it.isProtected }
           }
         }
       }

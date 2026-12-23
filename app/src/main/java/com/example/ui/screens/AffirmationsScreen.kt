@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -61,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -72,6 +74,11 @@ import com.example.data.local.InspirationCategory
 import com.example.data.local.NoteEntity
 import com.example.ui.util.NoteShareHelper
 import com.example.ui.util.ShareResult
+import com.example.data.preferences.AffirmationScheduleConfig
+import com.example.ui.components.AffirmationSchedulePanel
+import com.example.ui.components.CoverContrastHelper
+import com.example.ui.components.CoverContrastPromptDialog
+import com.example.ui.components.MiniMsCoverLibraryDialog
 import com.example.ui.viewmodel.AffirmationsUiState
 import kotlinx.coroutines.launch
 
@@ -92,6 +99,13 @@ fun AffirmationsScreen(
   onNavigateBack: () -> Unit,
   onStatusMessageDismissed: () -> Unit = {},
   onErrorDismissed: () -> Unit = {},
+  onUpdateScheduleConfig: (AffirmationScheduleConfig) -> Unit = {},
+  onShuffleScheduleNow: () -> Unit = {},
+  onUpdateAffirmationCover: (Long, String?) -> Unit = { _, _ -> },
+  onUpdateAffirmationTextColor: (Long, Int?) -> Unit = { _, _ -> },
+  savedCustomTextColors: List<Int> = emptyList(),
+  onSaveCustomTextColor: (Int) -> Unit = {},
+  onRemoveCustomTextColor: (Int) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BackHandler(onBack = onNavigateBack)
@@ -99,6 +113,9 @@ fun AffirmationsScreen(
   val scope = rememberCoroutineScope()
   val snackbarHostState = remember { SnackbarHostState() }
   var pendingDeleteNote by remember { mutableStateOf<NoteEntity?>(null) }
+  var coverTargetNote by remember { mutableStateOf<NoteEntity?>(null) }
+  var textColorTargetNote by remember { mutableStateOf<NoteEntity?>(null) }
+  var pendingContrastAdjustment by remember { mutableStateOf<Pair<Long, Int>?>(null) }
 
   val activeUndoEvent = uiState.activeUndoEvent
   LaunchedEffect(activeUndoEvent?.token) {
@@ -162,6 +179,57 @@ fun AffirmationsScreen(
     )
   }
 
+  coverTargetNote?.let { target ->
+    MiniMsCoverLibraryDialog(
+      targetTitle = target.title.ifBlank { "Affirmation" },
+      currentCoverPath = target.wallpaperPath,
+      onApplyCover = { cover ->
+        coverTargetNote = null
+        onUpdateAffirmationCover(target.id, cover.assetUri)
+        scope.launch {
+          val analysis =
+            CoverContrastHelper.analyzeCoverPath(
+              context = context,
+              coverPath = cover.assetUri,
+              currentTextColorArgb = target.textColorArgb ?: CoverContrastHelper.DARK_INK_ARGB,
+            )
+          if (analysis?.needsAdjustment == true) {
+            pendingContrastAdjustment = target.id to analysis.recommendedTextColorArgb
+          }
+        }
+      },
+      onDismiss = { coverTargetNote = null },
+    )
+  }
+
+  pendingContrastAdjustment?.let { (noteId, recommendedArgb) ->
+    CoverContrastPromptDialog(
+      recommendedColorArgb = recommendedArgb,
+      onAccept = { color ->
+        pendingContrastAdjustment = null
+        onUpdateAffirmationTextColor(noteId, color)
+      },
+      onDecline = { pendingContrastAdjustment = null },
+    )
+  }
+
+  textColorTargetNote?.let { target ->
+    com.example.ui.components.TextColorCustomizerDialog(
+      title = "Adjust Text Colour",
+      currentTextColorArgb = target.textColorArgb,
+      coverPath = target.wallpaperPath,
+      previewText = target.content.ifBlank { target.title },
+      savedCustomColors = savedCustomTextColors,
+      onApplyColor = { chosen ->
+        textColorTargetNote = null
+        onUpdateAffirmationTextColor(target.id, chosen)
+      },
+      onSaveCustomColor = onSaveCustomTextColor,
+      onRemoveCustomColor = onRemoveCustomTextColor,
+      onDismiss = { textColorTargetNote = null },
+    )
+  }
+
   Scaffold(
     modifier = modifier.fillMaxSize(),
     containerColor = Color.Transparent,
@@ -222,7 +290,7 @@ fun AffirmationsScreen(
       contentAlignment = Alignment.TopCenter,
     ) {
       LazyColumn(
-        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp),
+        modifier = Modifier.fillMaxSize().widthIn(max = 680.dp).testTag("affirmations_list"),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
@@ -234,8 +302,56 @@ fun AffirmationsScreen(
           )
         }
 
+        item(key = "affirmation_schedule_panel") {
+          AffirmationSchedulePanel(
+            config = uiState.scheduleConfig,
+            affirmations = uiState.affirmations,
+            activeAffirmationId = uiState.selectedAffirmationId,
+            activeSubtitle = uiState.scheduleSubtitle,
+            onUpdateConfig = onUpdateScheduleConfig,
+            onShuffleNow = onShuffleScheduleNow,
+          )
+        }
+
+        if (uiState.selectedAffirmation != null) {
+          item(key = "affirmation_spotlight_cover_action") {
+            Row(
+              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              OutlinedButton(
+                onClick = { coverTargetNote = uiState.selectedAffirmation },
+                modifier = Modifier.testTag("affirmation_pick_cover_button"),
+              ) {
+                Text(
+                  if (uiState.selectedAffirmation.wallpaperPath.isNullOrBlank())
+                    "Add cover to active affirmation"
+                  else "Change active affirmation cover"
+                )
+              }
+              OutlinedButton(
+                onClick = { textColorTargetNote = uiState.selectedAffirmation },
+                modifier = Modifier.testTag("affirmation_adjust_text_color_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Outlined.Palette,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Adjust text colour")
+              }
+            }
+          }
+        }
+
         val spotlight = uiState.selectedAffirmation
         item(key = "affirmation_spotlight") {
+          val spotlightDarkBg = MaterialTheme.colorScheme.primaryContainer.luminance() < 0.45f
+          val spotlightQuote =
+            spotlight?.let { it.content.ifBlank { it.title } }?.takeIf { it.isNotBlank() }
+              ?: stringResource(R.string.widget_default_affirmation)
+          val spotlightExplicit = spotlight?.textColorArgb
           Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.primaryContainer,
@@ -261,14 +377,26 @@ fun AffirmationsScreen(
                 )
               }
               Spacer(modifier = Modifier.height(14.dp))
-              Text(
-                text =
-                  spotlight?.let { it.content.ifBlank { it.title } }?.takeIf { it.isNotBlank() }
-                    ?: stringResource(R.string.widget_default_affirmation),
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                textAlign = TextAlign.Center,
-              )
+              if (com.example.ui.components.isRainbowPopColor(spotlightExplicit)) {
+                Text(
+                  text =
+                    com.example.ui.components.TextColorPaletteCatalog.buildRainbowPopAnnotatedString(
+                      text = spotlightQuote,
+                      isDarkBackground = spotlightDarkBg,
+                    ),
+                  style = MaterialTheme.typography.headlineSmall,
+                  textAlign = TextAlign.Center,
+                )
+              } else {
+                Text(
+                  text = spotlightQuote,
+                  style = MaterialTheme.typography.headlineSmall,
+                  color =
+                    spotlightExplicit?.let { Color(it) }
+                      ?: MaterialTheme.colorScheme.onPrimaryContainer,
+                  textAlign = TextAlign.Center,
+                )
+              }
             }
           }
         }
@@ -425,6 +553,7 @@ fun AffirmationsScreen(
                 }
               },
               onDeleteClick = { pendingDeleteNote = note },
+              onAdjustTextColorClick = { textColorTargetNote = note },
             )
           }
         }
@@ -442,12 +571,15 @@ private fun AffirmationManageCard(
   onToggleFavourite: () -> Unit,
   onShareClick: () -> Unit,
   onDeleteClick: () -> Unit,
+  onAdjustTextColorClick: () -> Unit = {},
 ) {
+  val cardContainerColor =
+    if (isSelectedDaily) MaterialTheme.colorScheme.primaryContainer
+    else MaterialTheme.colorScheme.surfaceContainerLow
+  val cardDarkBg = cardContainerColor.luminance() < 0.45f
   Surface(
     shape = MaterialTheme.shapes.medium,
-    color =
-      if (isSelectedDaily) MaterialTheme.colorScheme.primaryContainer
-      else MaterialTheme.colorScheme.surfaceContainerLow,
+    color = cardContainerColor,
     border =
       BorderStroke(
         width = if (isSelectedDaily) 1.5.dp else 1.dp,
@@ -472,16 +604,33 @@ private fun AffirmationManageCard(
         Spacer(modifier = Modifier.height(4.dp))
       }
 
-      Text(
-        text = note.content.ifBlank { note.title },
-        style = MaterialTheme.typography.titleLarge,
-        color =
-          if (isSelectedDaily) MaterialTheme.colorScheme.onPrimaryContainer
-          else MaterialTheme.colorScheme.onSurface,
-        maxLines = 4,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(end = 8.dp),
-      )
+      val quoteText = note.content.ifBlank { note.title }
+      val noteTextArgb = note.textColorArgb
+      if (com.example.ui.components.isRainbowPopColor(noteTextArgb)) {
+        Text(
+          text =
+            com.example.ui.components.TextColorPaletteCatalog.buildRainbowPopAnnotatedString(
+              text = quoteText,
+              isDarkBackground = cardDarkBg,
+            ),
+          style = MaterialTheme.typography.titleLarge,
+          maxLines = 4,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.padding(end = 8.dp),
+        )
+      } else {
+        Text(
+          text = quoteText,
+          style = MaterialTheme.typography.titleLarge,
+          color =
+            noteTextArgb?.let { Color(it) }
+              ?: if (isSelectedDaily) MaterialTheme.colorScheme.onPrimaryContainer
+              else MaterialTheme.colorScheme.onSurface,
+          maxLines = 4,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.padding(end = 8.dp),
+        )
+      }
 
       Spacer(modifier = Modifier.height(10.dp))
 
@@ -515,6 +664,19 @@ private fun AffirmationManageCard(
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
+          IconButton(
+            onClick = onAdjustTextColorClick,
+            modifier =
+              Modifier.minimumInteractiveComponentSize().testTag("affirmation_color_${note.id}"),
+          ) {
+            Icon(
+              imageVector = Icons.Outlined.Palette,
+              contentDescription = "Adjust text colour",
+              tint =
+                if (isSelectedDaily) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
           IconButton(
             onClick = onShareClick,
             modifier =

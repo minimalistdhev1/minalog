@@ -51,6 +51,41 @@ class UserPreferencesDataStore(private val context: Context) {
     val BINDING_MODE = stringPreferencesKey("binding_mode")
     val BINDING_COLOR_ARGB = intPreferencesKey("binding_color_argb")
 
+    // Affirmation display & rotation schedule
+    val AFF_ROTATION_MODE = stringPreferencesKey("aff_rotation_mode")
+    val AFF_DISPLAY_DURATION_MINUTES = intPreferencesKey("aff_display_duration_minutes")
+    val AFF_DAILY_ID = longPreferencesKey("aff_daily_id")
+    val AFF_DAILY_HOUR = intPreferencesKey("aff_daily_hour")
+    val AFF_DAILY_MINUTE = intPreferencesKey("aff_daily_minute")
+    val AFF_SCHEDULED_SLOTS_JSON = stringPreferencesKey("aff_scheduled_slots_json")
+    val AFF_WEEKLY_MAP_JSON = stringPreferencesKey("aff_weekly_map_json")
+    val AFF_RANDOM_ACTIVE_ID = longPreferencesKey("aff_random_active_id")
+    val AFF_RANDOM_LAST_ID = longPreferencesKey("aff_random_last_id")
+    val AFF_RANDOM_UNTIL_MS = longPreferencesKey("aff_random_until_ms")
+    val AFF_LAST_DAY_KEY = intPreferencesKey("aff_last_day_key")
+    val AFF_ACTIVE_ID = longPreferencesKey("aff_active_id")
+    val AFF_HEADER_COLLAPSED = booleanPreferencesKey("aff_header_collapsed")
+    val AFF_HEADER_COVER_PATH = stringPreferencesKey("aff_header_cover_path")
+    val AFF_HEADER_TEXT_COLOR_ARGB = intPreferencesKey("aff_header_text_color_argb")
+
+    // Independent writing-surface decorations (OFF by default for both Notes and Journals)
+    val NOTES_RULED_PAPER_ENABLED = booleanPreferencesKey("notes_ruled_paper_enabled")
+    val NOTES_RULED_PAPER_STYLE = stringPreferencesKey("notes_ruled_paper_style")
+    val NOTES_LINE_COLOR_ARGB = intPreferencesKey("notes_line_color_argb")
+    val NOTES_MARGIN_LINE_COLOR_ARGB = intPreferencesKey("notes_margin_line_color_argb")
+    val NOTES_LINE_SPACING_EXTRA_DP = floatPreferencesKey("notes_line_spacing_extra_dp")
+    val NOTES_EDITOR_BINDING_ENABLED = booleanPreferencesKey("notes_editor_binding_enabled")
+    val NOTES_EDITOR_BINDING_COLOR_ARGB = intPreferencesKey("notes_editor_binding_color_argb")
+
+    val JOURNALS_RULED_PAPER_ENABLED = booleanPreferencesKey("journals_ruled_paper_enabled")
+    val JOURNALS_RULED_PAPER_STYLE = stringPreferencesKey("journals_ruled_paper_style")
+    val JOURNALS_LINE_COLOR_ARGB = intPreferencesKey("journals_line_color_argb")
+    val JOURNALS_MARGIN_LINE_COLOR_ARGB = intPreferencesKey("journals_margin_line_color_argb")
+    val JOURNALS_LINE_SPACING_EXTRA_DP = floatPreferencesKey("journals_line_spacing_extra_dp")
+    val JOURNALS_EDITOR_BINDING_ENABLED = booleanPreferencesKey("journals_editor_binding_enabled")
+    val JOURNALS_EDITOR_BINDING_COLOR_ARGB = intPreferencesKey("journals_editor_binding_color_argb")
+    val SAVED_CUSTOM_TEXT_COLORS = stringPreferencesKey("saved_custom_text_colors_csv")
+
     fun homeViewMode(filter: NoteFilter) = stringPreferencesKey("home_view_mode_${filter.name}")
 
     val DEFAULT_WIDGET_COLOR_PRESET = stringPreferencesKey("default_widget_color_preset")
@@ -165,6 +200,75 @@ class UserPreferencesDataStore(private val context: Context) {
         colorArgb =
           preferences[Keys.BINDING_COLOR_ARGB] ?: NotebookBindingConfig.DEFAULT_BINDING_COLOR_ARGB,
       )
+    }
+
+  val affirmationScheduleConfig: Flow<AffirmationScheduleConfig> =
+    safeDataFlow.map { preferences ->
+      AffirmationScheduleConfig(
+        rotationMode = AffirmationRotationMode.fromStoredName(preferences[Keys.AFF_ROTATION_MODE]),
+        displayDurationMinutes =
+          preferences[Keys.AFF_DISPLAY_DURATION_MINUTES]
+            ?: AffirmationScheduleConfig.DEFAULT_DURATION_MINUTES,
+        dailyAffirmationId = preferences[Keys.AFF_DAILY_ID]?.takeIf { it > 0L },
+        dailyRotationHour = (preferences[Keys.AFF_DAILY_HOUR] ?: 6).coerceIn(0, 23),
+        dailyRotationMinute = (preferences[Keys.AFF_DAILY_MINUTE] ?: 0).coerceIn(0, 59),
+        scheduledSlots =
+          AffirmationScheduleConfig.decodeSlots(preferences[Keys.AFF_SCHEDULED_SLOTS_JSON]),
+        weeklyAssignments =
+          AffirmationScheduleConfig.decodeWeeklyAssignments(preferences[Keys.AFF_WEEKLY_MAP_JSON]),
+        randomActiveAffirmationId = preferences[Keys.AFF_RANDOM_ACTIVE_ID]?.takeIf { it > 0L },
+        randomLastAffirmationId = preferences[Keys.AFF_RANDOM_LAST_ID]?.takeIf { it > 0L },
+        randomActiveUntilEpochMs = preferences[Keys.AFF_RANDOM_UNTIL_MS] ?: 0L,
+        lastEvaluatedDayKey = preferences[Keys.AFF_LAST_DAY_KEY] ?: 0,
+        activeAffirmationId = preferences[Keys.AFF_ACTIVE_ID]?.takeIf { it > 0L },
+        headerCollapsed = preferences[Keys.AFF_HEADER_COLLAPSED] ?: false,
+        headerCoverPath = preferences[Keys.AFF_HEADER_COVER_PATH]?.takeIf { it.isNotBlank() },
+        headerTextColorArgb = preferences[Keys.AFF_HEADER_TEXT_COLOR_ARGB],
+      )
+    }
+
+  val notesWritingSurfaceConfig: Flow<EditorWritingSurfaceConfig> =
+    safeDataFlow.map { preferences ->
+      EditorWritingSurfaceConfig(
+        ruledPaperEnabled = preferences[Keys.NOTES_RULED_PAPER_ENABLED] ?: false,
+        ruledPaperStyle = RuledPaperStyle.fromStoredName(preferences[Keys.NOTES_RULED_PAPER_STYLE]),
+        lineColorArgb =
+          preferences[Keys.NOTES_LINE_COLOR_ARGB]
+            ?: EditorWritingSurfaceConfig.DEFAULT_LINE_COLOR_ARGB,
+        marginLineColorArgb =
+          preferences[Keys.NOTES_MARGIN_LINE_COLOR_ARGB]
+            ?: EditorWritingSurfaceConfig.DEFAULT_MARGIN_COLOR_ARGB,
+        lineSpacingExtraDp = preferences[Keys.NOTES_LINE_SPACING_EXTRA_DP] ?: 0f,
+        bindingEnabled = preferences[Keys.NOTES_EDITOR_BINDING_ENABLED] ?: false,
+        bindingColorArgb =
+          preferences[Keys.NOTES_EDITOR_BINDING_COLOR_ARGB]
+            ?: NotebookBindingConfig.DEFAULT_BINDING_COLOR_ARGB,
+      )
+    }
+
+  val journalsWritingSurfaceConfig: Flow<EditorWritingSurfaceConfig> =
+    safeDataFlow.map { preferences ->
+      EditorWritingSurfaceConfig(
+        ruledPaperEnabled = preferences[Keys.JOURNALS_RULED_PAPER_ENABLED] ?: false,
+        ruledPaperStyle =
+          RuledPaperStyle.fromStoredName(preferences[Keys.JOURNALS_RULED_PAPER_STYLE]),
+        lineColorArgb =
+          preferences[Keys.JOURNALS_LINE_COLOR_ARGB]
+            ?: EditorWritingSurfaceConfig.DEFAULT_LINE_COLOR_ARGB,
+        marginLineColorArgb =
+          preferences[Keys.JOURNALS_MARGIN_LINE_COLOR_ARGB]
+            ?: EditorWritingSurfaceConfig.DEFAULT_MARGIN_COLOR_ARGB,
+        lineSpacingExtraDp = preferences[Keys.JOURNALS_LINE_SPACING_EXTRA_DP] ?: 0f,
+        bindingEnabled = preferences[Keys.JOURNALS_EDITOR_BINDING_ENABLED] ?: false,
+        bindingColorArgb =
+          preferences[Keys.JOURNALS_EDITOR_BINDING_COLOR_ARGB]
+            ?: NotebookBindingConfig.DEFAULT_BINDING_COLOR_ARGB,
+      )
+    }
+
+  val savedCustomTextColors: Flow<List<Int>> =
+    safeDataFlow.map { preferences ->
+      com.example.ui.components.decodeCustomColorsCsv(preferences[Keys.SAVED_CUSTOM_TEXT_COLORS])
     }
 
   fun observeHomeViewMode(filter: NoteFilter): Flow<JournalLibraryViewMode> =
@@ -291,9 +395,119 @@ class UserPreferencesDataStore(private val context: Context) {
     }
   }
 
+  suspend fun setAffirmationScheduleConfig(config: AffirmationScheduleConfig) {
+    context.dataStore.edit { preferences ->
+      preferences[Keys.AFF_ROTATION_MODE] = config.rotationMode.name
+      preferences[Keys.AFF_DISPLAY_DURATION_MINUTES] = config.displayDurationMinutes.coerceAtLeast(1)
+      if (config.dailyAffirmationId != null && config.dailyAffirmationId > 0L) {
+        preferences[Keys.AFF_DAILY_ID] = config.dailyAffirmationId
+      } else {
+        preferences.remove(Keys.AFF_DAILY_ID)
+      }
+      preferences[Keys.AFF_DAILY_HOUR] = config.dailyRotationHour.coerceIn(0, 23)
+      preferences[Keys.AFF_DAILY_MINUTE] = config.dailyRotationMinute.coerceIn(0, 59)
+      preferences[Keys.AFF_SCHEDULED_SLOTS_JSON] =
+        AffirmationScheduleConfig.encodeSlots(config.scheduledSlots)
+      preferences[Keys.AFF_WEEKLY_MAP_JSON] =
+        AffirmationScheduleConfig.encodeWeeklyAssignments(config.weeklyAssignments)
+      if (config.randomActiveAffirmationId != null && config.randomActiveAffirmationId > 0L) {
+        preferences[Keys.AFF_RANDOM_ACTIVE_ID] = config.randomActiveAffirmationId
+      } else {
+        preferences.remove(Keys.AFF_RANDOM_ACTIVE_ID)
+      }
+      if (config.randomLastAffirmationId != null && config.randomLastAffirmationId > 0L) {
+        preferences[Keys.AFF_RANDOM_LAST_ID] = config.randomLastAffirmationId
+      } else {
+        preferences.remove(Keys.AFF_RANDOM_LAST_ID)
+      }
+      preferences[Keys.AFF_RANDOM_UNTIL_MS] = config.randomActiveUntilEpochMs
+      preferences[Keys.AFF_LAST_DAY_KEY] = config.lastEvaluatedDayKey
+      if (config.activeAffirmationId != null && config.activeAffirmationId > 0L) {
+        preferences[Keys.AFF_ACTIVE_ID] = config.activeAffirmationId
+        preferences[Keys.SELECTED_AFFIRMATION_ID] = config.activeAffirmationId
+      } else {
+        preferences.remove(Keys.AFF_ACTIVE_ID)
+      }
+      preferences[Keys.AFF_HEADER_COLLAPSED] = config.headerCollapsed
+      if (!config.headerCoverPath.isNullOrBlank()) {
+        preferences[Keys.AFF_HEADER_COVER_PATH] = config.headerCoverPath
+      } else {
+        preferences.remove(Keys.AFF_HEADER_COVER_PATH)
+      }
+      if (config.headerTextColorArgb != null) {
+        preferences[Keys.AFF_HEADER_TEXT_COLOR_ARGB] = config.headerTextColorArgb
+      } else {
+        preferences.remove(Keys.AFF_HEADER_TEXT_COLOR_ARGB)
+      }
+    }
+  }
+
+  suspend fun setNotesWritingSurfaceConfig(config: EditorWritingSurfaceConfig) {
+    context.dataStore.edit { preferences ->
+      preferences[Keys.NOTES_RULED_PAPER_ENABLED] = config.ruledPaperEnabled
+      preferences[Keys.NOTES_RULED_PAPER_STYLE] = config.ruledPaperStyle.name
+      preferences[Keys.NOTES_LINE_COLOR_ARGB] = config.lineColorArgb
+      preferences[Keys.NOTES_MARGIN_LINE_COLOR_ARGB] = config.marginLineColorArgb
+      preferences[Keys.NOTES_LINE_SPACING_EXTRA_DP] = config.lineSpacingExtraDp.coerceIn(0f, 16f)
+      preferences[Keys.NOTES_EDITOR_BINDING_ENABLED] = config.bindingEnabled
+      preferences[Keys.NOTES_EDITOR_BINDING_COLOR_ARGB] = config.bindingColorArgb
+    }
+  }
+
+  suspend fun setJournalsWritingSurfaceConfig(config: EditorWritingSurfaceConfig) {
+    context.dataStore.edit { preferences ->
+      preferences[Keys.JOURNALS_RULED_PAPER_ENABLED] = config.ruledPaperEnabled
+      preferences[Keys.JOURNALS_RULED_PAPER_STYLE] = config.ruledPaperStyle.name
+      preferences[Keys.JOURNALS_LINE_COLOR_ARGB] = config.lineColorArgb
+      preferences[Keys.JOURNALS_MARGIN_LINE_COLOR_ARGB] = config.marginLineColorArgb
+      preferences[Keys.JOURNALS_LINE_SPACING_EXTRA_DP] = config.lineSpacingExtraDp.coerceIn(0f, 16f)
+      preferences[Keys.JOURNALS_EDITOR_BINDING_ENABLED] = config.bindingEnabled
+      preferences[Keys.JOURNALS_EDITOR_BINDING_COLOR_ARGB] = config.bindingColorArgb
+    }
+  }
+
   suspend fun setHomeViewMode(filter: NoteFilter, mode: JournalLibraryViewMode) {
     context.dataStore.edit { preferences ->
       preferences[Keys.homeViewMode(filter)] = mode.name
+    }
+  }
+
+  suspend fun addSavedCustomTextColor(argb: Int) {
+    val normalized = com.example.ui.components.normalizeSolidTextColorArgb(argb)
+    context.dataStore.edit { preferences ->
+      val existing =
+        com.example.ui.components.decodeCustomColorsCsv(preferences[Keys.SAVED_CUSTOM_TEXT_COLORS])
+      val updated = (listOf(normalized) + existing.filterNot { it == normalized }).take(24)
+      preferences[Keys.SAVED_CUSTOM_TEXT_COLORS] =
+        com.example.ui.components.encodeCustomColorsCsv(updated)
+    }
+  }
+
+  suspend fun removeSavedCustomTextColor(argb: Int) {
+    val normalized = com.example.ui.components.normalizeSolidTextColorArgb(argb)
+    context.dataStore.edit { preferences ->
+      val existing =
+        com.example.ui.components.decodeCustomColorsCsv(preferences[Keys.SAVED_CUSTOM_TEXT_COLORS])
+      val updated = existing.filterNot { it == normalized }
+      if (updated.isEmpty()) {
+        preferences.remove(Keys.SAVED_CUSTOM_TEXT_COLORS)
+      } else {
+        preferences[Keys.SAVED_CUSTOM_TEXT_COLORS] =
+          com.example.ui.components.encodeCustomColorsCsv(updated)
+      }
+    }
+  }
+
+  suspend fun setSavedCustomTextColors(colors: List<Int>) {
+    val normalized =
+      colors.map { com.example.ui.components.normalizeSolidTextColorArgb(it) }.distinct().take(24)
+    context.dataStore.edit { preferences ->
+      if (normalized.isEmpty()) {
+        preferences.remove(Keys.SAVED_CUSTOM_TEXT_COLORS)
+      } else {
+        preferences[Keys.SAVED_CUSTOM_TEXT_COLORS] =
+          com.example.ui.components.encodeCustomColorsCsv(normalized)
+      }
     }
   }
 

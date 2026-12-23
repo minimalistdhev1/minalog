@@ -6,7 +6,12 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -164,21 +169,53 @@ object AffirmationWidgetUpdater {
       val app = context.applicationContext as? MandMsApplication ?: return@withContext
       val prefs = app.container.preferencesRepository
       val config = prefs.getWidgetConfig(appWidgetId)
-      val selectedAffirmationId = prefs.selectedAffirmationId.first()
+      val scheduleConfig = prefs.affirmationScheduleConfig.first()
 
       val note =
-        app.container.noteRepository
-          .getWidgetContent(
-            mode = config.sourceMode,
-            specificNoteId = config.specificNoteId,
-            selectedAffirmationId = selectedAffirmationId,
+        if (config.sourceMode == WidgetSourceMode.DAILY_AFFIRMATION) {
+          val affirmations = app.container.noteRepository.getActiveAffirmationsOnce()
+          val evaluation = AffirmationScheduleEngine.evaluate(affirmations, scheduleConfig)
+          if (evaluation.updatedConfig != scheduleConfig) {
+            prefs.setAffirmationScheduleConfig(evaluation.updatedConfig)
+          }
+          if (evaluation.activeAffirmation?.id != prefs.selectedAffirmationId.first()) {
+            prefs.setSelectedAffirmationId(evaluation.activeAffirmation?.id)
+          }
+          AffirmationScheduleReceiver.scheduleNextTransition(
+            context,
+            evaluation.nextTransitionEpochMs,
           )
-          .getOrNull()
+          evaluation.activeAffirmation
+        } else {
+          val selectedAffirmationId = prefs.selectedAffirmationId.first()
+          app.container.noteRepository
+            .getWidgetContent(
+              mode = config.sourceMode,
+              specificNoteId = config.specificNoteId,
+              selectedAffirmationId = selectedAffirmationId,
+            )
+            .getOrNull()
+        }
 
       val widgetOptions =
         optionsOverride ?: runCatching { appWidgetManager.getAppWidgetOptions(appWidgetId) }.getOrNull()
 
-      val views = buildRemoteViews(context, appWidgetId, config, note, widgetOptions)
+      val coverPathOverride =
+        if (config.sourceMode == WidgetSourceMode.DAILY_AFFIRMATION) {
+          note?.wallpaperPath ?: scheduleConfig.headerCoverPath
+        } else {
+          note?.wallpaperPath
+        }
+
+      val views =
+        buildRemoteViews(
+          context = context,
+          appWidgetId = appWidgetId,
+          config = config,
+          note = note,
+          widgetOptions = widgetOptions,
+          coverPathOverride = coverPathOverride,
+        )
       runCatching { appWidgetManager.updateAppWidget(appWidgetId, views) }
     }
 
@@ -498,30 +535,11 @@ object AffirmationWidgetUpdater {
     config: WidgetInstanceConfig,
     note: NoteEntity?,
     widgetOptions: Bundle? = null,
+    coverPathOverride: String? = null,
   ): RemoteViews {
     val rawDisplayText = resolveDisplayText(context, config, note)
     val fitted = fitTextToWidgetBounds(context, rawDisplayText, config, widgetOptions)
     val geometry = computePresetGeometry(config, widgetOptions)
-
-    val layoutRes = layoutResFor(config.fontFamily, config.fontWeight)
-    val textColor = config.effectiveTextColorArgb
-    val gravity = gravityFor(config.textAlignment)
-
-    val metrics = context.resources.displayMetrics
-    val padHPx =
-      TypedValue.applyDimension(
-          TypedValue.COMPLEX_UNIT_DIP,
-          geometry.paddingHorizontalDp.toFloat(),
-          metrics,
-        )
-        .toInt()
-    val padVPx =
-      TypedValue.applyDimension(
-          TypedValue.COMPLEX_UNIT_DIP,
-          geometry.paddingVerticalDp.toFloat(),
-          metrics,
-        )
-        .toInt()
 
     val launchIntent =
       Intent(context, MainActivity::class.java).apply {
@@ -543,6 +561,66 @@ object AffirmationWidgetUpdater {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
 
+    val effectiveCoverPath =
+      if (note?.isProtected != true) {
+        coverPathOverride?.takeIf { it.isNotBlank() } ?: note?.wallpaperPath?.takeIf { it.isNotBlank() }
+      } else {
+        null
+      }
+
+    if (effectiveCoverPath != null) {
+      val coverBitmap =
+        renderCoverWidgetBitmap(
+          context = context,
+          coverPath = effectiveCoverPath,
+          text = fitted.text,
+          config = config,
+          note = note,
+          widgetOptions = widgetOptions,
+          preferredTextSizeSp = fitted.textSizeSp,
+        )
+      if (coverBitmap != null) {
+        return RemoteViews(context.packageName, R.layout.widget_affirmation_cover).apply {
+          setImageViewBitmap(R.id.widget_cover_image, coverBitmap)
+          setOnClickPendingIntent(R.id.widget_root, pendingIntent)
+          setOnClickPendingIntent(R.id.widget_cover_image, pendingIntent)
+        }
+      }
+    }
+
+    val layoutRes = layoutResFor(config.fontFamily, config.fontWeight)
+    val textColor =
+      if (note?.isProtected != true && note?.textColorArgb != null) note.textColorArgb
+      else config.effectiveTextColorArgb
+    val isDarkWidgetBg = config.appearanceMode != WidgetAppearanceMode.LIGHT
+    val isRainbowPop = com.example.ui.components.isRainbowPopColor(textColor)
+    val resolvedSolidColor =
+      if (isRainbowPop) {
+        com.example.ui.components.TextColorPaletteCatalog.fallbackInkForRainbow(isDarkWidgetBg)
+      } else {
+        textColor
+      }
+    val effectiveAlignment =
+      note?.affirmationAlignment?.let { WidgetTextAlignment.fromStoredName(it) }
+        ?: config.textAlignment
+    val gravity = gravityFor(effectiveAlignment)
+
+    val metrics = context.resources.displayMetrics
+    val padHPx =
+      TypedValue.applyDimension(
+          TypedValue.COMPLEX_UNIT_DIP,
+          geometry.paddingHorizontalDp.toFloat(),
+          metrics,
+        )
+        .toInt()
+    val padVPx =
+      TypedValue.applyDimension(
+          TypedValue.COMPLEX_UNIT_DIP,
+          geometry.paddingVerticalDp.toFloat(),
+          metrics,
+        )
+        .toInt()
+
     return RemoteViews(context.packageName, layoutRes).apply {
       when (config.appearanceMode) {
         WidgetAppearanceMode.NO_BACKGROUND -> {
@@ -562,8 +640,18 @@ object AffirmationWidgetUpdater {
       setInt(R.id.widget_text, "setBackgroundColor", Color.TRANSPARENT)
       setViewPadding(R.id.widget_root, padHPx, padVPx, padHPx, padVPx)
       setViewPadding(R.id.widget_text, 0, 0, 0, 0)
-      setTextViewText(R.id.widget_text, fitted.text)
-      setTextColor(R.id.widget_text, textColor)
+      setTextColor(R.id.widget_text, resolvedSolidColor)
+      setTextViewText(
+        R.id.widget_text,
+        if (isRainbowPop) {
+          com.example.ui.components.TextColorPaletteCatalog.buildRainbowPopSpannable(
+            text = fitted.text,
+            isDarkBackground = isDarkWidgetBg,
+          )
+        } else {
+          fitted.text
+        },
+      )
       setTextViewTextSize(R.id.widget_text, TypedValue.COMPLEX_UNIT_SP, fitted.textSizeSp)
       setInt(R.id.widget_text, "setGravity", gravity)
       if (fitted.maxLines != null) {
@@ -572,6 +660,157 @@ object AffirmationWidgetUpdater {
       setOnClickPendingIntent(R.id.widget_root, pendingIntent)
       setOnClickPendingIntent(R.id.widget_text, pendingIntent)
     }
+  }
+
+  private fun renderCoverWidgetBitmap(
+    context: Context,
+    coverPath: String,
+    text: String,
+    config: WidgetInstanceConfig,
+    note: NoteEntity?,
+    widgetOptions: Bundle?,
+    preferredTextSizeSp: Float,
+  ): Bitmap? {
+    val geometry = computePresetGeometry(config, widgetOptions)
+    val metrics = context.resources.displayMetrics
+    val widthDp = geometry.targetWidthDp.takeIf { it > 0 } ?: 260
+    val heightDp = geometry.targetHeightDp.takeIf { it > 0 } ?: 140
+    val widthPx =
+      TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, widthDp.toFloat(), metrics)
+        .toInt()
+        .coerceIn(180, 900)
+    val heightPx =
+      TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, heightDp.toFloat(), metrics)
+        .toInt()
+        .coerceIn(120, 900)
+
+    val rawCover =
+      com.example.ui.components.CoverContrastHelper.decodeSampledCoverBitmap(
+        context = context,
+        path = coverPath,
+        reqWidth = widthPx,
+        reqHeight = heightPx,
+      ) ?: return null
+
+    return runCatching {
+        val output = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val radiusPx =
+          TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 18f, metrics)
+        val clipPath =
+          Path().apply {
+            addRoundRect(
+              RectF(0f, 0f, widthPx.toFloat(), heightPx.toFloat()),
+              radiusPx,
+              radiusPx,
+              Path.Direction.CW,
+            )
+          }
+        canvas.save()
+        canvas.clipPath(clipPath)
+
+        // Center-crop the original cover artwork directly with NO unwanted whitish overlay
+        val scale =
+          maxOf(
+            widthPx.toFloat() / rawCover.width.coerceAtLeast(1),
+            heightPx.toFloat() / rawCover.height.coerceAtLeast(1),
+          )
+        val scaledW = rawCover.width * scale
+        val scaledH = rawCover.height * scale
+        val left = (widthPx - scaledW) / 2f
+        val top = (heightPx - scaledH) / 2f
+        val destRect = RectF(left, top, left + scaledW, top + scaledH)
+        canvas.drawBitmap(rawCover, null, destRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+
+        val effectiveFont =
+          note?.affirmationFontFamily?.let { WidgetFontFamily.fromStoredName(it) }
+            ?: config.fontFamily
+        val effectiveAlignment =
+          note?.affirmationAlignment?.let { WidgetTextAlignment.fromStoredName(it) }
+            ?: config.textAlignment
+        val coverAnalysis =
+          com.example.ui.components.CoverContrastHelper.analyzeBitmap(
+            rawCover,
+            config.effectiveTextColorArgb,
+          )
+        val resolvedTextColor =
+          note?.textColorArgb
+            ?: if (com.example.ui.components.isRainbowPopColor(config.effectiveTextColorArgb)) {
+              config.effectiveTextColorArgb
+            } else if (coverAnalysis.needsAdjustment) {
+              coverAnalysis.recommendedTextColorArgb
+            } else {
+              config.effectiveTextColorArgb
+            }
+        val isRainbowPop = com.example.ui.components.isRainbowPopColor(resolvedTextColor)
+        val paintSolidColor =
+          if (isRainbowPop) {
+            com.example.ui.components.TextColorPaletteCatalog.fallbackInkForRainbow(
+              coverAnalysis.isDarkBackground
+            )
+          } else {
+            resolvedTextColor
+          }
+        val renderedCharSequence: CharSequence =
+          if (isRainbowPop) {
+            com.example.ui.components.TextColorPaletteCatalog.buildRainbowPopSpannable(
+              text = text,
+              isDarkBackground = coverAnalysis.isDarkBackground,
+            )
+          } else {
+            text
+          }
+
+        val baseTypeface =
+          runCatching { ResourcesCompat.getFont(context, fontResFor(effectiveFont)) }.getOrNull()
+            ?: Typeface.DEFAULT
+        val typeface =
+          if (config.fontWeight == WidgetFontWeight.BOLD) {
+            Typeface.create(baseTypeface, Typeface.BOLD)
+          } else {
+            baseTypeface
+          }
+
+        val padPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 16f, metrics).toInt()
+        val textWidth = (widthPx - padPx * 2).coerceAtLeast(60)
+        val paint =
+          TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
+            color = paintSolidColor
+            this.typeface = typeface
+            textSize =
+              TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP,
+                preferredTextSizeSp.coerceIn(12f, 28f),
+                metrics,
+              )
+          }
+        val layoutAlign =
+          when (effectiveAlignment) {
+            WidgetTextAlignment.LEFT -> Layout.Alignment.ALIGN_NORMAL
+            WidgetTextAlignment.CENTRE -> Layout.Alignment.ALIGN_CENTER
+            WidgetTextAlignment.RIGHT -> Layout.Alignment.ALIGN_OPPOSITE
+          }
+        val staticLayout =
+          StaticLayout.Builder.obtain(
+              renderedCharSequence,
+              0,
+              renderedCharSequence.length,
+              paint,
+              textWidth,
+            )
+            .setAlignment(layoutAlign)
+            .setLineSpacing(0f, 1.25f)
+            .setIncludePad(false)
+            .build()
+
+        val textY = ((heightPx - staticLayout.height) / 2f).coerceAtLeast(padPx.toFloat())
+        canvas.translate(padPx.toFloat(), textY)
+        staticLayout.draw(canvas)
+        canvas.restore()
+        output
+      }
+      .getOrNull()
+      .also { rawCover.recycle() }
   }
 
   suspend fun updateAllWidgets(context: Context) =

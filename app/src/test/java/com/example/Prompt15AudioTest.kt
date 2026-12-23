@@ -194,6 +194,7 @@ class Prompt15AudioTest {
             AppDatabase.MIGRATION_3_4,
             AppDatabase.MIGRATION_4_5,
             AppDatabase.MIGRATION_5_6,
+            AppDatabase.MIGRATION_6_7,
           )
           .allowMainThreadQueries()
           .build()
@@ -753,7 +754,7 @@ class Prompt15AudioTest {
           assertEquals("Pick up rosemary and lemons.", storedNote.content)
         }
 
-        // Deleting parent Note deletes remaining audio file too
+        // Moving parent Note to Trash hides it while preserving audio for 30-day recovery; permanent delete removes both
         val remainingFilePath = runBlocking { audioRepo.getForNoteOnce(noteId).getOrThrow().single().filePath }
         assertTrue(File(remainingFilePath).exists())
         noteVm.deleteNote()
@@ -764,6 +765,12 @@ class Prompt15AudioTest {
         }
         composeRule.waitForIdle()
         assertTrue("noteVm.uiState.value.isDeleted must be true", noteVm.uiState.value.isDeleted)
+        runBlocking<Unit> {
+          val trashed = noteRepo.getNoteById(noteId).getOrThrow()
+          assertTrue(trashed?.deletedAt != null)
+          assertTrue(File(remainingFilePath).exists())
+          noteRepo.deleteNote(noteId).getOrThrow()
+        }
         assertFalse(File(remainingFilePath).exists())
         runBlocking { assertTrue(audioRepo.getForNoteOnce(noteId).getOrThrow().isEmpty()) }
       } finally {

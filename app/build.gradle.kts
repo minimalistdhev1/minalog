@@ -14,7 +14,7 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.mandms.kqmxzp"
-    minSdk = 23
+    minSdk = 21
     targetSdk = 36
     versionCode = 2
     versionName = "3.0.2"

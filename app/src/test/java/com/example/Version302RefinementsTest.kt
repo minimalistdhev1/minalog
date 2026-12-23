@@ -1,9 +1,13 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -18,9 +22,16 @@ import com.example.data.preferences.NotebookBindingConfig
 import com.example.data.preferences.ThemeMode
 import com.example.data.preferences.UserPreferencesDataStore
 import com.example.data.repository.DefaultPreferencesRepository
+import com.example.ui.components.BINDING_END_Y_FRACTION
+import com.example.ui.components.BINDING_INSET_FRACTION
+import com.example.ui.components.BINDING_START_Y_FRACTION
 import com.example.ui.components.JournalCoverPickerDialog
 import com.example.ui.components.LOCKED_COVER_OVERLAY_ALPHA
+import com.example.ui.components.LockedNotebookOverlay
 import com.example.ui.components.resolveEffectiveBindingColor
+import com.example.ui.util.HomeDateFormatter
+import java.util.Locale
+import java.util.TimeZone
 import com.example.ui.theme.MandMsTheme
 import com.example.ui.theme.ThemeManager
 import com.example.ui.theme.applyAccentToColorScheme
@@ -267,6 +278,64 @@ class Version302RefinementsTest {
     assertTrue(
       "Minalog Covers must appear strictly above Create or Customise",
       curatedBounds.top < customiseBounds.top,
+    )
+  }
+
+  @Test
+  fun `integrated spiral binding follows reference proportions`() {
+    assertTrue(
+      "Binding inset $BINDING_INSET_FRACTION must be within 10%..14%",
+      BINDING_INSET_FRACTION in 0.10f..0.14f,
+    )
+    assertTrue(
+      "Binding start $BINDING_START_Y_FRACTION must be ~30%",
+      BINDING_START_Y_FRACTION in 0.25f..0.35f,
+    )
+    assertTrue(
+      "Binding end $BINDING_END_Y_FRACTION must be within 80%..90%",
+      BINDING_END_Y_FRACTION in 0.80f..0.90f,
+    )
+    assertTrue(BINDING_START_Y_FRACTION < BINDING_END_Y_FRACTION)
+  }
+
+  @Test
+  fun `locked notebook overlay stacks vertical LOCKED letters without box badge`() {
+    composeRule.setContent {
+      MandMsTheme(themeMode = ThemeMode.LIGHT) {
+        Box(modifier = Modifier.size(width = 140.dp, height = 200.dp)) {
+          LockedNotebookOverlay(isLightCover = false, hasCoverImage = true)
+        }
+      }
+    }
+    val tops =
+      listOf("L", "O", "C", "K", "E", "D").map { ch ->
+        composeRule.onNodeWithText(ch).assertIsDisplayed().getUnclippedBoundsInRoot().top
+      }
+    assertTrue(
+      "Vertical LOCKED letters must stack strictly top-to-bottom: $tops",
+      tops.zipWithNext().all { (a, b) -> a < b },
+    )
+  }
+
+  @Test
+  fun `home date formatter works on API 21 compatible TimeZone overload`() {
+    val tz = TimeZone.getTimeZone("UTC")
+    val now = 1766419200000L // 2025-12-22T16:00:00Z
+    val oneDayMs = 86_400_000L
+    assertEquals("Today", HomeDateFormatter.formatRelativeDate(now, now, now, tz, Locale.UK))
+    assertEquals(
+      "Yesterday",
+      HomeDateFormatter.formatRelativeDate(now - oneDayMs, now - oneDayMs, now, tz, Locale.UK),
+    )
+    val sameYearOlder = now - (30L * oneDayMs)
+    assertEquals(
+      "22 November",
+      HomeDateFormatter.formatRelativeDate(sameYearOlder, sameYearOlder, now, tz, Locale.UK),
+    )
+    val prevYear = now - (400L * oneDayMs)
+    assertEquals(
+      "17 Nov 2024",
+      HomeDateFormatter.formatRelativeDate(prevYear, prevYear, now, tz, Locale.UK),
     )
   }
 }

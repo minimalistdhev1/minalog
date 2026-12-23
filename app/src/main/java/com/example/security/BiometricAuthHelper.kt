@@ -29,9 +29,16 @@ object BiometricAuthHelper {
 
     @Suppress("DEPRECATION")
     val legacyFpManager =
-      runCatching {
-        context.getSystemService(android.hardware.fingerprint.FingerprintManager::class.java)
-      }.getOrNull()
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        runCatching {
+          ContextCompat.getSystemService(
+            context,
+            android.hardware.fingerprint.FingerprintManager::class.java,
+          )
+        }.getOrNull()
+      } else {
+        null
+      }
 
     return when (canStrong) {
       BiometricManager.BIOMETRIC_SUCCESS -> {
@@ -98,8 +105,13 @@ object BiometricAuthHelper {
   }
 
   fun queryDeviceCredentialCapability(context: Context): DeviceCredentialCapability {
-    val km = context.getSystemService(KeyguardManager::class.java)
-    val isSecure = km?.isDeviceSecure == true
+    val km = ContextCompat.getSystemService(context, KeyguardManager::class.java)
+    val isSecure =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        km?.isDeviceSecure == true
+      } else {
+        km?.isKeyguardSecure == true
+      }
     return if (isSecure) {
       DeviceCredentialCapability(
         isDeviceSecure = true,

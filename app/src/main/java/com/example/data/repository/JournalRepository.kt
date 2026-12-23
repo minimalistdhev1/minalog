@@ -44,6 +44,21 @@ interface JournalRepository {
 
   suspend fun deleteJournal(journalId: Long): Result<Unit>
 
+  suspend fun moveJournalToTrash(
+    journalId: Long,
+    deletedAtEpochMs: Long = System.currentTimeMillis(),
+  ): Result<Unit> = deleteJournal(journalId)
+
+  suspend fun restoreJournalFromTrash(journalId: Long): Result<Unit> = Result.success(Unit)
+
+  fun observeTrashedJournalSummaries(): Flow<List<JournalSummaryRow>> =
+    kotlinx.coroutines.flow.flowOf(emptyList())
+
+  suspend fun purgeExpiredTrashedJournals(cutoffEpochMs: Long): Result<Int> = Result.success(0)
+
+  suspend fun updateTextColor(journalId: Long, textColorArgb: Int?): Result<Unit> =
+    Result.success(Unit)
+
   suspend fun appendPage(
     journalId: Long,
     title: String = "",
@@ -181,6 +196,49 @@ class RoomJournalRepository(
       runCatching {
         audioAttachmentRepository?.deleteAllForJournal(journalId)
         journalDao.deleteJournalAndProtection(journalId)
+        Unit
+      }
+    }
+
+  override suspend fun moveJournalToTrash(
+    journalId: Long,
+    deletedAtEpochMs: Long,
+  ): Result<Unit> =
+    withContext(ioDispatcher) {
+      runCatching {
+        val rows = journalDao.softDeleteJournal(journalId, deletedAtEpochMs)
+        check(rows > 0) { "Journal with id=$journalId no longer exists." }
+      }
+    }
+
+  override suspend fun restoreJournalFromTrash(journalId: Long): Result<Unit> =
+    withContext(ioDispatcher) {
+      runCatching {
+        val rows = journalDao.restoreJournal(journalId)
+        check(rows > 0) { "Journal with id=$journalId no longer exists." }
+      }
+    }
+
+  override fun observeTrashedJournalSummaries(): Flow<List<JournalSummaryRow>> =
+    journalDao.observeTrashedJournalSummaries().catch { emit(emptyList()) }.flowOn(ioDispatcher)
+
+  override suspend fun purgeExpiredTrashedJournals(cutoffEpochMs: Long): Result<Int> =
+    withContext(ioDispatcher) {
+      runCatching {
+        val expired = journalDao.getExpiredTrashedJournals(cutoffEpochMs)
+        var removed = 0
+        expired.forEach { journal ->
+          audioAttachmentRepository?.deleteAllForJournal(journal.id)
+          removed += journalDao.deleteJournalAndProtection(journal.id)
+        }
+        removed
+      }
+    }
+
+  override suspend fun updateTextColor(journalId: Long, textColorArgb: Int?): Result<Unit> =
+    withContext(ioDispatcher) {
+      runCatching {
+        journalDao.updateTextColor(journalId, textColorArgb, System.currentTimeMillis())
         Unit
       }
     }

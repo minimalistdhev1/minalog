@@ -67,6 +67,7 @@ data class JournalNotebookUiState(
   val journalName: String = "My Journal",
   val journalType: String = JournalEntity.JOURNAL_TYPE_TEXT,
   val coverImagePath: String? = null,
+  val textColorArgb: Int? = null,
   val spineColorArgb: Int = JournalSpinePalette.DEFAULT_FALLBACK_COLOR,
   val isFavourite: Boolean = false,
   val pages: List<JournalPageDisplayModel> = emptyList(),
@@ -238,6 +239,7 @@ class JournalNotebookViewModel(
           journalName = journal.title.ifBlank { "My Journal" },
           journalType = journal.journalType,
           coverImagePath = journal.coverImagePath,
+          textColorArgb = journal.textColorArgb,
           spineColorArgb = resolvedSpineColor,
           isFavourite = journal.isFavourite,
           pages = displayPages,
@@ -333,6 +335,7 @@ class JournalNotebookViewModel(
         journalName = meta.title.ifBlank { "My Journal" },
         journalType = journal.journalType,
         coverImagePath = journal.coverImagePath ?: meta.coverImagePath,
+        textColorArgb = journal.textColorArgb,
         spineColorArgb = resolvedSpineColor,
         isFavourite = journal.isFavourite,
         pages = displayPages,
@@ -623,6 +626,22 @@ class JournalNotebookViewModel(
     val currentColor = _uiState.value.spineColorArgb
     val nextColor = JournalSpinePalette.pickRandomColor(excludingColorArgb = currentColor)
     setSpineColor(nextColor)
+  }
+
+  fun updateTextColor(colorArgb: Int?) {
+    val state = _uiState.value
+    if (state.isProtected && !state.isUnlocked) return
+    viewModelScope.launch {
+      journalRepository
+        .updateTextColor(journalId, colorArgb)
+        .onSuccess {
+          cachedJournalEntity = cachedJournalEntity?.copy(textColorArgb = colorArgb)
+          _uiState.update { it.copy(textColorArgb = colorArgb, errorMessage = null) }
+        }
+        .onFailure {
+          _uiState.update { it.copy(errorMessage = "Unable to update text colour.") }
+        }
+    }
   }
 
   fun toggleFavourite() {

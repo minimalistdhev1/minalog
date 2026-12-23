@@ -1,13 +1,19 @@
 package com.example.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -18,20 +24,34 @@ import androidx.navigation.navArgument
 import com.example.AppContainer
 import com.example.audio.AndroidMediaPlayerController
 import com.example.audio.AndroidMediaRecorderController
+import com.example.data.local.JournalSummaryRow
+import com.example.data.local.NoteEntity
+import com.example.data.preferences.AffirmationScheduleConfig
+import com.example.data.preferences.EditorWritingSurfaceConfig
+import com.example.security.BiometricAuthHelper
+import com.example.security.ItemSecurityStatus
+import com.example.security.ProtectedScope
+import com.example.security.UnlockOutcome
+import com.example.ui.backup.SettingsSecurityUnlockDialog
 import com.example.ui.screens.AffirmationsScreen
 import com.example.ui.screens.JournalLibraryScreen
 import com.example.ui.screens.JournalNotebookScreen
 import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.NotesListScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TrashScreen
 import com.example.ui.theme.AppThemeBackdrop
+import com.example.ui.util.LocalImageStorageHelper
 import com.example.ui.viewmodel.AffirmationsViewModel
 import com.example.ui.viewmodel.JournalLibraryViewModel
 import com.example.ui.viewmodel.JournalNotebookViewModel
 import com.example.ui.viewmodel.NoteEditorViewModel
 import com.example.ui.viewmodel.NotesViewModel
 import com.example.ui.viewmodel.SettingsViewModel
+import com.example.widget.AffirmationScheduleEngine
+import com.example.widget.AffirmationScheduleReceiver
 import com.example.widget.AffirmationWidgetUpdater
+import kotlinx.coroutines.launch
 
 object MandMsRoutes {
   const val NOTES = "notes"
@@ -39,6 +59,7 @@ object MandMsRoutes {
   const val JOURNAL_LIBRARY = "journal_library"
   const val JOURNAL_NOTEBOOK_PATTERN = "journal/{journalId}"
   const val SETTINGS = "settings"
+  const val TRASH = "trash"
   const val EDITOR_PATTERN = "editor/{noteId}?affirmation={affirmation}"
 
   fun editor(noteId: Long = -1L, asAffirmation: Boolean = false): String =
@@ -47,13 +68,31 @@ object MandMsRoutes {
   fun journalNotebook(journalId: Long): String = "journal/$journalId"
 }
 
+private enum class ProtectedActionKind {
+  MOVE_TO_TRASH,
+  RESTORE_FROM_TRASH,
+  PERMANENT_DELETE,
+}
+
+private data class PendingProtectedItemAction(
+  val scope: ProtectedScope,
+  val targetId: Long,
+  val kind: ProtectedActionKind,
+  val status: ItemSecurityStatus,
+  val isBusy: Boolean = false,
+  val errorMessage: String? = null,
+)
+
 @Composable
 fun MandMsApp(
   container: AppContainer,
   widgetLaunchTarget: com.example.WidgetLaunchTarget = com.example.WidgetLaunchTarget(),
   onWidgetTargetConsumed: () -> Unit = {},
 ) {
-  val context = LocalContext.current.applicationContext
+  val rawContext = LocalContext.current
+  val context = rawContext.applicationContext
+  val activity = rawContext as? FragmentActivity
+  val scope = rememberCoroutineScope()
   val navController = rememberNavController()
 
   LaunchedEffect(widgetLaunchTarget.token) {
@@ -70,6 +109,7 @@ fun MandMsApp(
 
   val onWidgetDataChanged: suspend () -> Unit = {
     AffirmationWidgetUpdater.updateAllWidgets(context)
+    AffirmationScheduleReceiver.reconcileAndReschedule(context)
   }
 
   val notesViewModel: NotesViewModel =
@@ -142,6 +182,223 @@ fun MandMsApp(
   val protectedOverviews by settingsViewModel.protectedOverviews.collectAsStateWithLifecycle()
   val backupExportState by settingsViewModel.backupExportState.collectAsStateWithLifecycle()
 
+  val notesWritingSurfaceConfig by
+    container.preferencesRepository.notesWritingSurfaceConfig.collectAsStateWithLifecycle(
+      initialValue = EditorWritingSurfaceConfig()
+    )
+  val journalsWritingSurfaceConfig by
+    container.preferencesRepository.journalsWritingSurfaceConfig.collectAsStateWithLifecycle(
+      initialValue = EditorWritingSurfaceConfig()
+    )
+  val affirmationScheduleConfig by
+    container.preferencesRepository.affirmationScheduleConfig.collectAsStateWithLifecycle(
+      initialValue = AffirmationScheduleConfig()
+    )
+  val savedCustomTextColors by
+    container.preferencesRepository.savedCustomTextColors.collectAsStateWithLifecycle(
+      initialValue = emptyList()
+    )
+  val trashedNotes by
+    container.noteRepository.observeTrashedNotes().collectAsStateWithLifecycle(
+      initialValue = emptyList()
+    )
+  val trashedJournals by
+    container.journalRepository.observeTrashedJournalSummaries().collectAsStateWithLifecycle(
+      initialValue = emptyList()
+    )
+  val trashItemCount = trashedNotes.size + trashedJournals.size
+
+  val biometricCapability =
+    remember(rawContext) { BiometricAuthHelper.queryStrongBiometricCapability(rawContext) }
+  var pendingProtectedAction by remember { mutableStateOf<PendingProtectedItemAction?>(null) }
+
+  val performAuthorizedAction: suspend (ProtectedScope, Long, ProtectedActionKind) -> Unit = {
+    itemScope,
+    targetId,
+    kind ->
+    when (itemScope) {
+      ProtectedScope.NOTE -> {
+        when (kind) {
+          ProtectedActionKind.MOVE_TO_TRASH -> notesViewModel.deleteNote(targetId)
+          ProtectedActionKind.RESTORE_FROM_TRASH -> {
+            // Keep protection & encrypted content intact upon restore.
+            container.noteRepository.restoreNoteFromTrash(targetId)
+            Toast.makeText(context, "Locked note restored", Toast.LENGTH_SHORT).show()
+          }
+          ProtectedActionKind.PERMANENT_DELETE -> {
+            val existing = container.noteRepository.getNoteById(targetId).getOrNull()
+            container.noteRepository.deleteNote(targetId).onSuccess {
+              val path = existing?.wallpaperPath
+              if (
+                !path.isNullOrBlank() &&
+                  !container.noteRepository.isWallpaperPathReferencedElsewhere(path, targetId)
+              ) {
+                LocalImageStorageHelper.deleteNoteWallpaperFile(path)
+              }
+            }
+            onWidgetDataChanged()
+          }
+        }
+      }
+      ProtectedScope.JOURNAL -> {
+        when (kind) {
+          ProtectedActionKind.MOVE_TO_TRASH -> notesViewModel.deleteJournal(targetId)
+          ProtectedActionKind.RESTORE_FROM_TRASH -> {
+            // Keep protection & encrypted content intact upon restore.
+            container.journalRepository.restoreJournalFromTrash(targetId)
+            Toast.makeText(context, "Locked journal restored", Toast.LENGTH_SHORT).show()
+          }
+          ProtectedActionKind.PERMANENT_DELETE -> {
+            val existing = container.journalRepository.getJournalById(targetId).getOrNull()
+            container.journalRepository.deleteJournal(targetId).onSuccess {
+              val cover = existing?.coverImagePath
+              if (
+                !cover.isNullOrBlank() &&
+                  !container.journalRepository.isCoverPathReferencedElsewhere(cover, targetId)
+              ) {
+                LocalImageStorageHelper.deleteJournalCoverFile(cover)
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  val requestProtectedAction: (ProtectedScope, Long, ProtectedActionKind) -> Unit = {
+    itemScope,
+    targetId,
+    kind ->
+    scope.launch {
+      if (container.securityManager.isItemUnlocked(itemScope, targetId)) {
+        performAuthorizedAction(itemScope, targetId, kind)
+      } else {
+        val status = container.securityManager.getStatus(itemScope, targetId)
+        pendingProtectedAction =
+          PendingProtectedItemAction(
+            scope = itemScope,
+            targetId = targetId,
+            kind = kind,
+            status = status,
+          )
+      }
+    }
+  }
+
+  pendingProtectedAction?.let { action ->
+    SettingsSecurityUnlockDialog(
+      scope = action.scope,
+      status = action.status,
+      biometricAvailableOnDevice = biometricCapability.canAuthenticateStrong,
+      isBusy = action.isBusy,
+      errorMessage = action.errorMessage,
+      onSubmitCredential = { credential ->
+        scope.launch {
+          pendingProtectedAction = action.copy(isBusy = true, errorMessage = null)
+          when (
+            val outcome =
+              container.securityManager.unlockWithCredential(
+                action.scope,
+                action.targetId,
+                credential,
+              )
+          ) {
+            is UnlockOutcome.Success -> {
+              pendingProtectedAction = null
+              performAuthorizedAction(action.scope, action.targetId, action.kind)
+            }
+            is UnlockOutcome.InvalidCredential -> {
+              val status = container.securityManager.getStatus(action.scope, action.targetId)
+              pendingProtectedAction =
+                action.copy(
+                  isBusy = false,
+                  status = status,
+                  errorMessage = "Incorrect credential (attempt ${outcome.failedAttempts}).",
+                )
+            }
+            is UnlockOutcome.LockedOut -> {
+              val status = container.securityManager.getStatus(action.scope, action.targetId)
+              pendingProtectedAction =
+                action.copy(
+                  isBusy = false,
+                  status = status,
+                  errorMessage =
+                    "Locked out. Wait ${(outcome.remainingMs / 1000L).coerceAtLeast(1)}s.",
+                )
+            }
+            is UnlockOutcome.Error -> {
+              pendingProtectedAction = action.copy(isBusy = false, errorMessage = outcome.message)
+            }
+            UnlockOutcome.BiometricKeyInvalidated -> {
+              pendingProtectedAction =
+                action.copy(
+                  isBusy = false,
+                  errorMessage = "Fingerprint changed. Use your primary credential.",
+                )
+            }
+            is UnlockOutcome.BiometricUnavailable -> {
+              pendingProtectedAction = action.copy(isBusy = false, errorMessage = outcome.message)
+            }
+          }
+        }
+      },
+      onRequestBiometricUnlock = {
+        if (activity == null) {
+          pendingProtectedAction = action.copy(errorMessage = "Fingerprint unavailable here.")
+        } else {
+          scope.launch {
+            val initRes =
+              container.securityManager.prepareBiometricUnlockCipher(action.scope, action.targetId)
+            val cipher = initRes.cipher
+            if (cipher == null) {
+              pendingProtectedAction =
+                action.copy(
+                  errorMessage =
+                    initRes.errorMessage ?: "Fingerprint unavailable; use your primary credential.",
+                )
+            } else {
+              BiometricAuthHelper.authenticateWithCryptoObject(
+                activity = activity,
+                title = "Verify identity",
+                subtitle = "Authenticate to continue with locked item",
+                negativeButtonText = "Cancel",
+                cipher = cipher,
+                onAuthenticated = { unlockedCipher ->
+                  scope.launch {
+                    val outcome =
+                      container.securityManager.unlockWithBiometricCipher(
+                        action.scope,
+                        action.targetId,
+                        unlockedCipher,
+                      )
+                    if (outcome is UnlockOutcome.Success) {
+                      pendingProtectedAction = null
+                      performAuthorizedAction(action.scope, action.targetId, action.kind)
+                    } else {
+                      pendingProtectedAction =
+                        action.copy(errorMessage = "Authentication failed. Use your credential.")
+                    }
+                  }
+                },
+                onError = { msg -> pendingProtectedAction = action.copy(errorMessage = msg) },
+              )
+            }
+          }
+        }
+      },
+      onDismiss = { pendingProtectedAction = null },
+    )
+  }
+
+  val homeScheduleSubtitle =
+    remember(affirmationsUiState.affirmations, affirmationScheduleConfig) {
+      AffirmationScheduleEngine.evaluate(
+          affirmationsUiState.affirmations,
+          affirmationScheduleConfig,
+        )
+        .subtitle
+    }
+
   AppThemeBackdrop(themeMode = themeMode, wallpaperConfig = transparentWallpaper) {
     Surface(modifier = Modifier.fillMaxSize(), color = Color.Transparent) {
       NavHost(
@@ -163,7 +420,20 @@ fun MandMsApp(
             onOpenAffirmations = { navController.navigate(MandMsRoutes.AFFIRMATIONS) },
             onOpenSettings = { navController.navigate(MandMsRoutes.SETTINGS) },
             onToggleFavourite = notesViewModel::toggleFavourite,
-            onDeleteNote = notesViewModel::deleteNote,
+            onDeleteNote = { noteId ->
+              scope.launch {
+                val entity = container.noteRepository.getNoteById(noteId).getOrNull()
+                if (entity?.isProtected == true) {
+                  requestProtectedAction(
+                    ProtectedScope.NOTE,
+                    noteId,
+                    ProtectedActionKind.MOVE_TO_TRASH,
+                  )
+                } else {
+                  notesViewModel.deleteNote(noteId)
+                }
+              }
+            },
             onUndoDelete = notesViewModel::undoPendingDelete,
             onSortOrderSelected = notesViewModel::setSortOrder,
             onToggleViewMode = notesViewModel::toggleCurrentFilterViewMode,
@@ -179,12 +449,72 @@ fun MandMsApp(
             onRemoveJournalCover = notesViewModel::removeJournalCoverImage,
             onSetJournalSpineColor = notesViewModel::setJournalSpineColor,
             onRandomizeJournalSpineColor = notesViewModel::randomizeJournalSpineColor,
-            onDeleteJournal = notesViewModel::deleteJournal,
+            onDeleteJournal = { journalId ->
+              scope.launch {
+                val entity = container.journalRepository.getJournalById(journalId).getOrNull()
+                if (entity?.isProtected == true) {
+                  requestProtectedAction(
+                    ProtectedScope.JOURNAL,
+                    journalId,
+                    ProtectedActionKind.MOVE_TO_TRASH,
+                  )
+                } else {
+                  notesViewModel.deleteJournal(journalId)
+                }
+              }
+            },
             onImportNoteWallpaperUri = { noteId, uri ->
               notesViewModel.importNoteWallpaper(context, noteId, uri)
             },
             onApplyCuratedNoteWallpaper = notesViewModel::applyCuratedNoteWallpaper,
             onRemoveNoteWallpaper = notesViewModel::removeNoteWallpaper,
+            affirmationScheduleConfig = affirmationScheduleConfig,
+            affirmationScheduleSubtitle = homeScheduleSubtitle,
+            onToggleAffirmationHeaderCollapse = notesViewModel::toggleAffirmationHeaderCollapsed,
+            onShuffleFeaturedAffirmation = notesViewModel::shuffleFeaturedAffirmation,
+            onSetAffirmationHeaderCover = notesViewModel::setAffirmationHeaderCover,
+            onSetAffirmationHeaderTextColor = notesViewModel::setAffirmationHeaderTextColor,
+            savedCustomTextColors = savedCustomTextColors,
+            onSaveCustomTextColor = { argb ->
+              scope.launch { container.preferencesRepository.addSavedCustomTextColor(argb) }
+            },
+            onRemoveCustomTextColor = { argb ->
+              scope.launch { container.preferencesRepository.removeSavedCustomTextColor(argb) }
+            },
+            onApplyCoverToEntireApp = { assetUri ->
+              scope.launch {
+                val previousPath = transparentWallpaper.filePath
+                LocalImageStorageHelper.saveWallpaperFromAsset(context, assetUri)
+                  .onSuccess { newPath ->
+                    container.themeManager
+                      .updateTransparentWallpaper(newPath, System.currentTimeMillis())
+                      .join()
+                    if (!previousPath.isNullOrBlank() && previousPath != newPath) {
+                      LocalImageStorageHelper.deleteWallpaperFile(context, previousPath)
+                    }
+                    Toast.makeText(
+                        context,
+                        "Cover applied as app background",
+                        Toast.LENGTH_SHORT,
+                      )
+                      .show()
+                  }
+                  .onFailure {
+                    Toast.makeText(
+                        context,
+                        "Could not apply cover to app background",
+                        Toast.LENGTH_SHORT,
+                      )
+                      .show()
+                  }
+              }
+            },
+            onToggleNoteLockClick = { note ->
+              navController.navigate(MandMsRoutes.editor(note.id))
+            },
+            onToggleJournalLockClick = { journal ->
+              navController.navigate(MandMsRoutes.journalNotebook(journal.id))
+            },
             errorMessage = notesErrorMessage,
             onErrorDismissed = notesViewModel::clearError,
           )
@@ -208,6 +538,25 @@ fun MandMsApp(
             onNavigateBack = { navController.popBackStack() },
             onStatusMessageDismissed = affirmationsViewModel::clearStatusMessage,
             onErrorDismissed = affirmationsViewModel::clearError,
+            onUpdateScheduleConfig = affirmationsViewModel::updateScheduleConfig,
+            onShuffleScheduleNow = affirmationsViewModel::shuffleNow,
+            onUpdateAffirmationCover = affirmationsViewModel::updateAffirmationCover,
+            onUpdateAffirmationTextColor = { noteId, colorArgb ->
+              val current = affirmationsUiState.affirmations.firstOrNull { it.id == noteId }
+              affirmationsViewModel.updateAffirmationAppearance(
+                noteId = noteId,
+                fontFamily = current?.affirmationFontFamily,
+                alignment = current?.affirmationAlignment,
+                textColorArgb = colorArgb,
+              )
+            },
+            savedCustomTextColors = savedCustomTextColors,
+            onSaveCustomTextColor = { argb ->
+              scope.launch { container.preferencesRepository.addSavedCustomTextColor(argb) }
+            },
+            onRemoveCustomTextColor = { argb ->
+              scope.launch { container.preferencesRepository.removeSavedCustomTextColor(argb) }
+            },
           )
         }
 
@@ -225,7 +574,17 @@ fun MandMsApp(
               }
             },
             onRenameJournal = journalLibraryViewModel::renameUnprotectedJournal,
-            onDeleteJournal = journalLibraryViewModel::deleteJournal,
+            onDeleteJournal = { item ->
+              if (item.isProtected && !item.isUnlockedInSession) {
+                requestProtectedAction(
+                  ProtectedScope.JOURNAL,
+                  item.id,
+                  ProtectedActionKind.MOVE_TO_TRASH,
+                )
+              } else {
+                journalLibraryViewModel.deleteJournal(item)
+              }
+            },
             onToggleFavourite = journalLibraryViewModel::toggleFavourite,
             onImportCoverUri = { journalId, uri ->
               journalLibraryViewModel.importCoverImage(context, journalId, uri)
@@ -333,6 +692,16 @@ fun MandMsApp(
             onSetSpineColor = journalViewModel::setSpineColor,
             onRandomizeSpineColor = journalViewModel::randomizeSpineColor,
             onToggleFavourite = journalViewModel::toggleFavourite,
+            writingSurfaceConfig = journalsWritingSurfaceConfig,
+            textColorArgb = journalState.textColorArgb,
+            onUpdateTextColor = journalViewModel::updateTextColor,
+            savedCustomTextColors = savedCustomTextColors,
+            onSaveCustomTextColor = { argb ->
+              scope.launch { container.preferencesRepository.addSavedCustomTextColor(argb) }
+            },
+            onRemoveCustomTextColor = { argb ->
+              scope.launch { container.preferencesRepository.removeSavedCustomTextColor(argb) }
+            },
           )
         }
 
@@ -354,6 +723,9 @@ fun MandMsApp(
             widgetDefaults = widgetDefaults,
             homeSortOrder = homeSortOrder,
             journalLibraryViewMode = journalLibraryViewMode,
+            notesWritingSurfaceConfig = notesWritingSurfaceConfig,
+            journalsWritingSurfaceConfig = journalsWritingSurfaceConfig,
+            trashItemCount = trashItemCount,
             protectedOverviews = protectedOverviews,
             onThemeModeSelected = settingsViewModel::setThemeMode,
             onAppFontFamilySelected = settingsViewModel::setAppFontFamily,
@@ -436,7 +808,115 @@ fun MandMsApp(
             onPrepareBiometricEnrollCipher = settingsViewModel::prepareBiometricEnrollCipher,
             onEnableBiometricForRestoredItem = settingsViewModel::enableBiometricForRestoredItem,
             onClearBackupExportMessages = settingsViewModel::clearBackupExportMessages,
+            onUpdateNotesWritingSurface = { cfg ->
+              scope.launch { container.preferencesRepository.setNotesWritingSurfaceConfig(cfg) }
+            },
+            onUpdateJournalsWritingSurface = { cfg ->
+              scope.launch { container.preferencesRepository.setJournalsWritingSurfaceConfig(cfg) }
+            },
+            onOpenTrash = { navController.navigate(MandMsRoutes.TRASH) },
             onNavigateBack = { navController.popBackStack() },
+          )
+        }
+
+        composable(MandMsRoutes.TRASH) {
+          TrashScreen(
+            trashedNotes = trashedNotes,
+            trashedJournals = trashedJournals,
+            onNavigateBack = { navController.popBackStack() },
+            onRestoreNote = { note: NoteEntity ->
+              if (note.isProtected) {
+                requestProtectedAction(
+                  ProtectedScope.NOTE,
+                  note.id,
+                  ProtectedActionKind.RESTORE_FROM_TRASH,
+                )
+              } else {
+                scope.launch {
+                  container.noteRepository.restoreNoteFromTrash(note.id)
+                  onWidgetDataChanged()
+                  Toast.makeText(context, "Restored from Trash", Toast.LENGTH_SHORT).show()
+                }
+              }
+            },
+            onPermanentlyDeleteNote = { note: NoteEntity ->
+              if (note.isProtected) {
+                requestProtectedAction(
+                  ProtectedScope.NOTE,
+                  note.id,
+                  ProtectedActionKind.PERMANENT_DELETE,
+                )
+              } else {
+                scope.launch {
+                  performAuthorizedAction(
+                    ProtectedScope.NOTE,
+                    note.id,
+                    ProtectedActionKind.PERMANENT_DELETE,
+                  )
+                }
+              }
+            },
+            onRestoreJournal = { summary: JournalSummaryRow ->
+              if (summary.journal.isProtected) {
+                requestProtectedAction(
+                  ProtectedScope.JOURNAL,
+                  summary.journal.id,
+                  ProtectedActionKind.RESTORE_FROM_TRASH,
+                )
+              } else {
+                scope.launch {
+                  container.journalRepository.restoreJournalFromTrash(summary.journal.id)
+                  Toast.makeText(context, "Journal restored", Toast.LENGTH_SHORT).show()
+                }
+              }
+            },
+            onPermanentlyDeleteJournal = { summary: JournalSummaryRow ->
+              if (summary.journal.isProtected) {
+                requestProtectedAction(
+                  ProtectedScope.JOURNAL,
+                  summary.journal.id,
+                  ProtectedActionKind.PERMANENT_DELETE,
+                )
+              } else {
+                scope.launch {
+                  performAuthorizedAction(
+                    ProtectedScope.JOURNAL,
+                    summary.journal.id,
+                    ProtectedActionKind.PERMANENT_DELETE,
+                  )
+                }
+              }
+            },
+            onEmptyTrash = {
+              scope.launch {
+                val unprotectedNotes = trashedNotes.filterNot { it.isProtected }
+                val unprotectedJournals = trashedJournals.filterNot { it.journal.isProtected }
+                unprotectedNotes.forEach {
+                  performAuthorizedAction(
+                    ProtectedScope.NOTE,
+                    it.id,
+                    ProtectedActionKind.PERMANENT_DELETE,
+                  )
+                }
+                unprotectedJournals.forEach {
+                  performAuthorizedAction(
+                    ProtectedScope.JOURNAL,
+                    it.journal.id,
+                    ProtectedActionKind.PERMANENT_DELETE,
+                  )
+                }
+                val lockedRemaining =
+                  trashedNotes.count { it.isProtected } +
+                    trashedJournals.count { it.journal.isProtected }
+                val msg =
+                  if (lockedRemaining > 0) {
+                    "Unprotected items cleared. Authenticate each locked item to remove it permanently."
+                  } else {
+                    "Trash emptied"
+                  }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+              }
+            },
           )
         }
 
@@ -528,6 +1008,15 @@ fun MandMsApp(
             externalFeedbackEngine = container.writingFeedbackEngine,
             personalDictionary = personalDictionary,
             onAddWordToDictionary = settingsViewModel::addWordToPersonalDictionary,
+            writingSurfaceConfig = notesWritingSurfaceConfig,
+            onUpdateTextColor = editorViewModel::updateTextColor,
+            savedCustomTextColors = savedCustomTextColors,
+            onSaveCustomTextColor = { argb ->
+              scope.launch { container.preferencesRepository.addSavedCustomTextColor(argb) }
+            },
+            onRemoveCustomTextColor = { argb ->
+              scope.launch { container.preferencesRepository.removeSavedCustomTextColor(argb) }
+            },
           )
         }
       }

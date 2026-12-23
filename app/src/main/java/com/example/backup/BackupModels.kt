@@ -57,6 +57,9 @@ data class BackupPreferencesPayload(
   val widgetDefaultsFontFamily: String,
   val widgetDefaultsLayoutPreset: String,
   val widgetDefaultsAppearanceMode: String,
+  val savedCustomTextColorsHex: List<String> = emptyList(),
+  val affirmationHeaderTextColorArgb: Int? = null,
+  val affirmationHeaderCoverAssetUri: String? = null,
 )
 
 data class BackupManifest(

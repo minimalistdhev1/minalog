@@ -14,6 +14,7 @@ import com.example.data.repository.PreferencesRepository
 import com.example.data.repository.RoomAudioAttachmentRepository
 import com.example.data.repository.RoomJournalRepository
 import com.example.data.repository.RoomNoteRepository
+import com.example.data.repository.TrashCleanupManager
 import com.example.security.AndroidKeystoreBackend
 import com.example.security.ProtectedContentSecurityManager
 import com.example.ui.theme.ThemeManager
@@ -59,6 +60,13 @@ class AppContainer(context: Context) {
     RoomJournalRepository(
       journalDao = database.journalDao(),
       audioAttachmentRepository = audioAttachmentRepository,
+    )
+  }
+
+  val trashCleanupManager: TrashCleanupManager by lazy {
+    TrashCleanupManager(
+      noteRepository = noteRepository,
+      journalRepository = journalRepository,
     )
   }
 

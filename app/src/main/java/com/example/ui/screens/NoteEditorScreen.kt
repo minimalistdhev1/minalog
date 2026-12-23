@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,9 +66,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -117,6 +121,12 @@ import com.example.ui.viewmodel.SaveStatus
 import java.text.DateFormat
 import java.util.Date
 import javax.crypto.Cipher
+import com.example.data.preferences.EditorWritingSurfaceConfig
+import com.example.ui.components.CoverContrastHelper
+import com.example.ui.components.CoverContrastPromptDialog
+import com.example.ui.components.NotebookWritingSurfaceContainer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -183,6 +193,11 @@ fun NoteEditorScreen(
   externalFeedbackEngine: JournalWritingFeedbackEngine? = null,
   personalDictionary: Set<String> = emptySet(),
   onAddWordToDictionary: (String) -> Unit = {},
+  writingSurfaceConfig: EditorWritingSurfaceConfig = EditorWritingSurfaceConfig(),
+  onUpdateTextColor: (Int?) -> Unit = {},
+  savedCustomTextColors: List<Int> = emptyList(),
+  onSaveCustomTextColor: (Int) -> Unit = {},
+  onRemoveCustomTextColor: (Int) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -199,6 +214,8 @@ fun NoteEditorScreen(
   var showAudioRecorderDialog by remember { mutableStateOf(false) }
   var showEditorMoreMenu by remember { mutableStateOf(false) }
   var showWallpaperDialog by remember { mutableStateOf(false) }
+  var showTextColorDialog by remember { mutableStateOf(false) }
+  var pendingContrastColorArgb by remember { mutableStateOf<Int?>(null) }
   val snackbarHostState = remember { SnackbarHostState() }
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
@@ -225,6 +242,9 @@ fun NoteEditorScreen(
       uiState.isLoaded &&
       (!uiState.isProtected || uiState.isUnlocked)
 
+  val contentFocusRequester = remember { FocusRequester() }
+  var didAutoFocusNewNote by remember(editorIdentity) { mutableStateOf(false) }
+
   var titleFieldValue by
     remember(editorIdentity, uiState.isUnlocked, uiState.isLoaded) {
       mutableStateOf(TextFieldValue(text = uiState.title))
@@ -233,6 +253,22 @@ fun NoteEditorScreen(
     remember(editorIdentity, uiState.isUnlocked, uiState.isLoaded) {
       mutableStateOf(TextFieldValue(text = uiState.content))
     }
+
+  LaunchedEffect(editorIdentity, uiState.isLoaded, uiState.isProtected, uiState.isUnlocked) {
+    if (!didAutoFocusNewNote &&
+      uiState.isLoaded &&
+      uiState.noteId == null &&
+      uiState.title.isEmpty() &&
+      uiState.content.isEmpty() &&
+      (!uiState.isProtected || uiState.isUnlocked)
+    ) {
+      didAutoFocusNewNote = true
+      runCatching {
+        contentFocusRequester.requestFocus()
+        keyboardController?.show()
+      }
+    }
+  }
 
   // Only sync from ViewModel when unfocused to prevent async echoes from jumping the cursor back.
   LaunchedEffect(editorIdentity, uiState.isUnlocked, uiState.isLoaded, uiState.title, isTitleFocused) {
@@ -797,6 +833,7 @@ fun NoteEditorScreen(
     )
   }
 
+  val defaultEditorTextArgb = MaterialTheme.colorScheme.onBackground.toArgb()
   if (showWallpaperDialog) {
     NoteWallpaperPickerDialog(
       noteTitle = uiState.title,
@@ -808,12 +845,51 @@ fun NoteEditorScreen(
       onSelectCuratedWallpaper = { assetUri ->
         showWallpaperDialog = false
         onApplyCuratedWallpaper(assetUri)
+        scope.launch {
+          val analysis =
+            CoverContrastHelper.analyzeCoverPath(
+              context = context,
+              coverPath = assetUri,
+              currentTextColorArgb = uiState.textColorArgb ?: defaultEditorTextArgb,
+            )
+          if (analysis?.needsAdjustment == true) {
+            pendingContrastColorArgb = analysis.recommendedTextColorArgb
+          }
+        }
       },
       onRemoveWallpaper = {
         showWallpaperDialog = false
         onRemoveWallpaper()
       },
       onDismiss = { showWallpaperDialog = false },
+    )
+  }
+
+  if (showTextColorDialog) {
+    com.example.ui.components.TextColorCustomizerDialog(
+      title = "Adjust Text Colour",
+      currentTextColorArgb = uiState.textColorArgb,
+      coverPath = uiState.wallpaperPath,
+      previewText = contentFieldValue.text.ifBlank { titleFieldValue.text },
+      savedCustomColors = savedCustomTextColors,
+      onApplyColor = { chosen ->
+        onUpdateTextColor(chosen)
+        showTextColorDialog = false
+      },
+      onSaveCustomColor = onSaveCustomTextColor,
+      onRemoveCustomColor = onRemoveCustomTextColor,
+      onDismiss = { showTextColorDialog = false },
+    )
+  }
+
+  pendingContrastColorArgb?.let { suggestedColor ->
+    CoverContrastPromptDialog(
+      recommendedColorArgb = suggestedColor,
+      onAccept = { acceptedColor ->
+        pendingContrastColorArgb = null
+        onUpdateTextColor(acceptedColor)
+      },
+      onDecline = { pendingContrastColorArgb = null },
     )
   }
 
@@ -883,55 +959,44 @@ fun NoteEditorScreen(
               )
             }
           }
-          if (!uiState.isProtected) {
+          if (!uiState.isProtected || uiState.isUnlocked) {
+            // Visible Share action directly in the top toolbar
             IconButton(
-              onClick = onToggleDailyAffirmation,
-              modifier = Modifier.testTag("editor_affirmation_button"),
+              onClick = {
+                when (NoteShareHelper.shareNote(context, uiState.title, uiState.content)) {
+                  ShareResult.Success -> Unit
+                  ShareResult.EmptyNote -> {
+                    scope.launch {
+                      snackbarHostState.showSnackbar("Write a title or note before sharing.")
+                    }
+                  }
+                  ShareResult.NoShareAppAvailable -> {
+                    scope.launch {
+                      snackbarHostState.showSnackbar("No compatible sharing app is available.")
+                    }
+                  }
+                }
+              },
+              modifier = Modifier.testTag("editor_share_button"),
             ) {
               Icon(
-                imageVector = Icons.Rounded.Spa,
-                contentDescription = stringResource(R.string.action_affirmation),
-                tint =
-                  if (uiState.isDailyAffirmation) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-          if (!uiState.isDailyAffirmation && (!uiState.isProtected || uiState.isUnlocked)) {
-            IconButton(
-              onClick = { audioPermissionController.requestAudioPermission() },
-              modifier = Modifier.testTag("editor_audio_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Mic,
-                contentDescription = stringResource(R.string.action_record_audio),
+                imageVector = Icons.Outlined.Share,
+                contentDescription = "Share note",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
-            IconButton(
-              onClick = {
-                if (!uiState.isLoaded) return@IconButton
-                if (uiState.isProtected) {
-                  showManageDialog = true
-                } else {
-                  showDisclosureDialog = true
-                }
-              },
-              enabled = uiState.isLoaded,
-              modifier = Modifier.testTag("editor_protection_button"),
-            ) {
-              Icon(
-                imageVector =
-                  if (uiState.isProtected) Icons.Rounded.Lock else Icons.Outlined.Lock,
-                contentDescription =
-                  if (uiState.isProtected) "Manage note lock" else "Protect note",
-                tint =
-                  if (uiState.isProtected) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
+            if (!uiState.isDailyAffirmation) {
+              IconButton(
+                onClick = { audioPermissionController.requestAudioPermission() },
+                modifier = Modifier.testTag("editor_audio_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Mic,
+                  contentDescription = stringResource(R.string.action_record_audio),
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
-          }
-          if (!uiState.isProtected || uiState.isUnlocked) {
             IconButton(
               onClick = onToggleFavourite,
               modifier = Modifier.testTag("editor_favourite_button"),
@@ -985,25 +1050,73 @@ fun NoteEditorScreen(
                   },
                   modifier = Modifier.testTag("editor_share_menu_item"),
                 )
-                if (!uiState.isDailyAffirmation) {
+                if (!uiState.isProtected) {
                   DropdownMenuItem(
                     text = {
                       Text(
-                        if (uiState.wallpaperPath == null) "Add Wallpaper" else "Replace Wallpaper"
+                        if (uiState.isDailyAffirmation) "Remove from Affirmations"
+                        else "Mark as Daily Affirmation"
                       )
                     },
                     leadingIcon = {
-                      Icon(imageVector = Icons.Outlined.Image, contentDescription = null)
+                      Icon(imageVector = Icons.Rounded.Spa, contentDescription = null)
                     },
                     onClick = {
                       showEditorMoreMenu = false
-                      showWallpaperDialog = true
+                      onToggleDailyAffirmation()
                     },
-                    modifier = Modifier.testTag("editor_wallpaper_menu_item"),
+                    modifier = Modifier.testTag("editor_affirmation_button"),
+                  )
+                }
+                if (!uiState.isDailyAffirmation) {
+                  DropdownMenuItem(
+                    text = {
+                      Text(if (uiState.isProtected) "Manage note lock" else "Lock note")
+                    },
+                    leadingIcon = {
+                      Icon(
+                        imageVector =
+                          if (uiState.isProtected) Icons.Rounded.Lock else Icons.Outlined.Lock,
+                        contentDescription = null,
+                      )
+                    },
+                    onClick = {
+                      showEditorMoreMenu = false
+                      if (!uiState.isLoaded) return@DropdownMenuItem
+                      if (uiState.isProtected) showManageDialog = true else showDisclosureDialog = true
+                    },
+                    modifier = Modifier.testTag("editor_protection_button"),
                   )
                 }
                 DropdownMenuItem(
-                  text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                  text = {
+                    Text(
+                      if (uiState.wallpaperPath == null) "Add Cover / Wallpaper"
+                      else "Replace Cover / Wallpaper"
+                    )
+                  },
+                  leadingIcon = {
+                    Icon(imageVector = Icons.Outlined.Image, contentDescription = null)
+                  },
+                  onClick = {
+                    showEditorMoreMenu = false
+                    showWallpaperDialog = true
+                  },
+                  modifier = Modifier.testTag("editor_wallpaper_menu_item"),
+                )
+                DropdownMenuItem(
+                  text = { Text("Adjust text colour") },
+                  leadingIcon = {
+                    Icon(imageVector = Icons.Outlined.Palette, contentDescription = null)
+                  },
+                  onClick = {
+                    showEditorMoreMenu = false
+                    showTextColorDialog = true
+                  },
+                  modifier = Modifier.testTag("editor_toggle_text_color_menu_item"),
+                )
+                DropdownMenuItem(
+                  text = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
                   leadingIcon = {
                     Icon(
                       imageVector = Icons.Outlined.Delete,
@@ -1136,22 +1249,54 @@ fun NoteEditorScreen(
         }
     }
 
-    Box(
+    var isCoverDark by remember(uiState.wallpaperPath) { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(uiState.wallpaperPath) {
+      val path = uiState.wallpaperPath
+      isCoverDark =
+        if (path.isNullOrBlank()) null
+        else {
+          CoverContrastHelper.analyzeCoverPath(
+            context = context.applicationContext,
+            coverPath = path,
+            currentTextColorArgb = CoverContrastHelper.DARK_INK_ARGB,
+          )?.isDarkBackground
+        }
+    }
+    val isDarkSurfaceForRainbow =
+      isCoverDark ?: (MaterialTheme.colorScheme.background.luminance() < 0.45f)
+    val isRainbowPopActive = com.example.ui.components.isRainbowPopColor(uiState.textColorArgb)
+    val effectiveWritingTextColor =
+      when {
+        isRainbowPopActive ->
+          Color(com.example.ui.components.TextColorPaletteCatalog.fallbackInkForRainbow(isDarkSurfaceForRainbow))
+        uiState.textColorArgb != null -> Color(uiState.textColorArgb)
+        else -> MaterialTheme.colorScheme.onBackground
+      }
+    val titleVisualTransformation =
+      remember(isRainbowPopActive, isDarkSurfaceForRainbow) {
+        if (isRainbowPopActive) {
+          com.example.ui.components.TextColorPaletteCatalog.rainbowPopVisualTransformation(
+            isDarkBackground = isDarkSurfaceForRainbow
+          )
+        } else {
+          androidx.compose.ui.text.input.VisualTransformation.None
+        }
+      }
+    val activeSurfaceConfig =
+      if (uiState.isDailyAffirmation) EditorWritingSurfaceConfig() else writingSurfaceConfig
+
+    NotebookWritingSurfaceContainer(
+      config = activeSurfaceConfig,
       modifier = Modifier.fillMaxSize().padding(innerPadding),
-      contentAlignment = Alignment.TopCenter,
     ) {
       val wpBitmap = editorWallpaperBitmap
       if (wpBitmap != null) {
+        // Render original cover artwork directly with NO unwanted whitish/translucent overlay!
         Image(
           bitmap = wpBitmap,
           contentDescription = "Note wallpaper",
           contentScale = ContentScale.Crop,
           modifier = Modifier.fillMaxSize().testTag("editor_wallpaper_background"),
-        )
-        Box(
-          modifier =
-            Modifier.fillMaxSize()
-              .background(MaterialTheme.colorScheme.background.copy(alpha = 0.72f))
         )
       }
 
@@ -1159,8 +1304,12 @@ fun NoteEditorScreen(
         modifier =
           Modifier.fillMaxSize()
             .widthIn(max = 680.dp)
+            .align(Alignment.TopCenter)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 12.dp)
+            .padding(
+              horizontal = 24.dp,
+              vertical = if (activeSurfaceConfig.bindingEnabled) 38.dp else 12.dp,
+            )
       ) {
         if (uiState.isDailyAffirmation) {
           Row(
@@ -1213,9 +1362,10 @@ fun NoteEditorScreen(
           feedbackSpans = titleFeedbackSpans,
           isFeedbackVisible = isEditingActive && isTitleFocused,
           onFocusChanged = { focused -> isTitleFocused = focused },
+          visualTransformation = titleVisualTransformation,
           textStyle =
             MaterialTheme.typography.headlineMedium.copy(
-              color = MaterialTheme.colorScheme.onBackground
+              color = effectiveWritingTextColor
             ),
           cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
           modifier = Modifier.fillMaxWidth().testTag("editor_title_input"),
@@ -1223,19 +1373,34 @@ fun NoteEditorScreen(
             Text(
               text = stringResource(R.string.editor_title_hint),
               style = MaterialTheme.typography.headlineMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+              color = effectiveWritingTextColor.copy(alpha = 0.55f),
             )
           },
         )
 
         Spacer(modifier = Modifier.height(14.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        HorizontalDivider(color = effectiveWritingTextColor.copy(alpha = 0.22f))
         Spacer(modifier = Modifier.height(16.dp))
 
         val listMarkerColor = MaterialTheme.colorScheme.primary
         val listVisualTransformation =
-          remember(listMarkerColor) {
-            AutoListFormatter.visualTransformation(markerColor = listMarkerColor)
+          remember(listMarkerColor, isRainbowPopActive, isDarkSurfaceForRainbow) {
+            val baseList = AutoListFormatter.visualTransformation(markerColor = listMarkerColor)
+            if (isRainbowPopActive) {
+              com.example.ui.components.TextColorPaletteCatalog.rainbowPopVisualTransformation(
+                base = baseList,
+                isDarkBackground = isDarkSurfaceForRainbow,
+              )
+            } else {
+              baseList
+            }
+          }
+        val baseBodyStyle = MaterialTheme.typography.bodyLarge
+        val resolvedLineHeight =
+          if (activeSurfaceConfig.ruledPaperEnabled && activeSurfaceConfig.lineSpacingExtraDp > 0f) {
+            (baseBodyStyle.fontSize.value + 10f + activeSurfaceConfig.lineSpacingExtraDp).sp
+          } else {
+            baseBodyStyle.lineHeight
           }
         JournalFeedbackTextField(
           value = contentFieldValue,
@@ -1252,19 +1417,24 @@ fun NoteEditorScreen(
           isFeedbackVisible = isEditingActive && isContentFocused,
           onFocusChanged = { focused -> isContentFocused = focused },
           visualTransformation = listVisualTransformation,
+          writingSurfaceConfig = activeSurfaceConfig,
           textStyle =
-            MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onBackground),
+            baseBodyStyle.copy(
+              color = effectiveWritingTextColor,
+              lineHeight = resolvedLineHeight,
+            ),
           cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
           modifier =
             Modifier.fillMaxWidth()
               .weight(1f, fill = false)
               .padding(bottom = 32.dp)
+              .focusRequester(contentFocusRequester)
               .testTag("editor_content_input"),
           placeholder = {
             Text(
               text = stringResource(R.string.editor_content_hint),
-              style = MaterialTheme.typography.bodyLarge,
-              color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+              style = baseBodyStyle,
+              color = effectiveWritingTextColor.copy(alpha = 0.55f),
             )
           },
         )

@@ -25,11 +25,32 @@ interface JournalDao {
       (SELECT COUNT(*) FROM audio_attachments a WHERE a.journalId = j.id) AS audioCount
     FROM journals j
     LEFT JOIN journal_pages p ON p.journalId = j.id
+    WHERE j.deletedAt IS NULL
     GROUP BY j.id
     ORDER BY j.updatedAt DESC
     """
   )
   fun observeJournalSummaries(): Flow<List<JournalSummaryRow>>
+
+  @Query(
+    """
+    SELECT j.*,
+      COUNT(DISTINCT p.id) AS pageCount,
+      (SELECT COUNT(*) FROM audio_attachments a WHERE a.journalId = j.id) AS audioCount
+    FROM journals j
+    LEFT JOIN journal_pages p ON p.journalId = j.id
+    WHERE j.deletedAt IS NOT NULL
+    GROUP BY j.id
+    ORDER BY j.deletedAt DESC
+    """
+  )
+  fun observeTrashedJournalSummaries(): Flow<List<JournalSummaryRow>>
+
+  @Query("SELECT * FROM journals WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+  suspend fun getTrashedJournalsOnce(): List<JournalEntity>
+
+  @Query("SELECT * FROM journals WHERE deletedAt IS NOT NULL AND deletedAt <= :cutoffEpochMs")
+  suspend fun getExpiredTrashedJournals(cutoffEpochMs: Long): List<JournalEntity>
 
   @Query("SELECT * FROM journals WHERE id = :journalId LIMIT 1")
   fun observeJournalById(journalId: Long): Flow<JournalEntity?>
@@ -113,6 +134,15 @@ interface JournalDao {
 
   @Query("UPDATE journals SET isFavourite = :isFavourite, updatedAt = :updatedAt WHERE id = :journalId")
   suspend fun updateFavouriteStatus(journalId: Long, isFavourite: Boolean, updatedAt: Long): Int
+
+  @Query("UPDATE journals SET textColorArgb = :textColorArgb, updatedAt = :updatedAt WHERE id = :journalId")
+  suspend fun updateTextColor(journalId: Long, textColorArgb: Int?, updatedAt: Long): Int
+
+  @Query("UPDATE journals SET deletedAt = :deletedAt WHERE id = :journalId")
+  suspend fun softDeleteJournal(journalId: Long, deletedAt: Long): Int
+
+  @Query("UPDATE journals SET deletedAt = NULL WHERE id = :journalId")
+  suspend fun restoreJournal(journalId: Long): Int
 
   @Transaction
   suspend fun deleteJournalAndProtection(journalId: Long): Int {

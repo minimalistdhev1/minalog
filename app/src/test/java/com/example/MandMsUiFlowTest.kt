@@ -31,7 +31,7 @@ class MandMsUiFlowTest {
 
     composeRule.onNodeWithText("Minalog").assertIsDisplayed()
     composeRule.onNodeWithTag("welcoming_heading").assertIsDisplayed()
-    composeRule.onNodeWithTag("daily_affirmation_section").assertIsDisplayed()
+    composeRule.onNodeWithTag("collapsible_affirmation_header").assertIsDisplayed()
     composeRule.onNodeWithTag("new_note_fab").assertIsDisplayed()
     composeRule.onNodeWithTag("main_settings_button").assertIsDisplayed()
 
@@ -61,8 +61,10 @@ class MandMsUiFlowTest {
     composeRule.onNodeWithTag("settings_back_button").performClick()
     composeRule.waitForIdle()
 
-    // Open Affirmations and return
-    composeRule.onNodeWithTag("open_affirmations_button").performClick()
+    // Open Affirmations via header overflow menu and return
+    composeRule.onNodeWithTag("affirmation_header_more_button").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("open_affirmations_menu_item").performClick()
     composeRule.waitForIdle()
     composeRule.onNodeWithTag("new_affirmation_fab").assertIsDisplayed()
     composeRule.onNodeWithTag("affirmations_back_button").performClick()
@@ -81,9 +83,9 @@ class MandMsUiFlowTest {
     composeRule.onNodeWithTag("editor_title_input").performTextInput("Evening Reflection")
     composeRule.onNodeWithTag("editor_content_input").performTextInput("Calm and grateful tonight.")
     composeRule.onNodeWithTag("editor_favourite_button").performClick()
+    composeRule.onNodeWithTag("editor_share_button").assertIsDisplayed()
     composeRule.onNodeWithTag("editor_more_button").assertIsDisplayed().performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("editor_share_menu_item").assertIsDisplayed()
     composeRule.onNodeWithTag("editor_delete_menu_item").assertIsDisplayed()
     @OptIn(ExperimentalTestApi::class)
     composeRule.onNodeWithTag("editor_more_menu").performKeyInput { pressKey(Key.Escape) }
@@ -96,6 +98,9 @@ class MandMsUiFlowTest {
     composeRule.onNodeWithTag("editor_back_button").performClick()
     composeRule.waitForIdle()
 
+    composeRule
+      .onNodeWithTag("home_list_content")
+      .performScrollToNode(androidx.compose.ui.test.hasText("Evening Reflection"))
     composeRule.onNodeWithText("Evening Reflection").assertIsDisplayed()
   }
 
@@ -104,7 +109,7 @@ class MandMsUiFlowTest {
   fun `main screen renders responsively on tablet width`() {
     composeRule.waitForIdle()
     composeRule.onNodeWithText("Minalog").assertIsDisplayed()
-    composeRule.onNodeWithTag("daily_affirmation_section").assertIsDisplayed()
+    composeRule.onNodeWithTag("collapsible_affirmation_header").assertIsDisplayed()
     composeRule.onNodeWithTag("new_note_fab").assertIsDisplayed()
   }
 }

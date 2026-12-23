@@ -17,4 +17,9 @@ data class NoteEntity(
   val encryptedContent: String? = null,
   val encryptionVersion: Int = 0,
   val wallpaperPath: String? = null,
+  val deletedAt: Long? = null,
+  val textColorArgb: Int? = null,
+  val affirmationFontFamily: String? = null,
+  val affirmationAlignment: String? = null,
+  val affirmationEnabled: Boolean = true,
 )

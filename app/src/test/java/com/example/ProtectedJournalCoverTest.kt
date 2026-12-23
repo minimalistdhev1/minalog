@@ -213,13 +213,24 @@ class ProtectedJournalCoverTest {
         composeRule.onNodeWithTag("journal_grid_cover_image_$id", useUnmergedTree = true)
           .assertIsDisplayed()
           .getUnclippedBoundsInRoot()
-      assertTrue(spineBounds.right <= coverBounds.left)
+      // Integrated spiral binding anchors inside the cover silhouette rather than floating outside.
+      assertTrue(
+        "Integrated binding (${spineBounds.left}..${spineBounds.right}) must sit inside cover (${coverBounds.left}..${coverBounds.right})",
+        spineBounds.left >= coverBounds.left && spineBounds.right <= coverBounds.right,
+      )
       assertTrue((cardBounds.bottom - cardBounds.top) > (cardBounds.right - cardBounds.left))
       composeRule.onNodeWithTag("journal_lock_badge_$id", useUnmergedTree = true).assertIsDisplayed()
-      composeRule.onNode(
-        hasText("LOCKED") and hasAnyAncestor(hasTestTag("journal_grid_protected_overlay_$id")),
-        useUnmergedTree = true,
-      ).assertIsDisplayed()
+      val letterTops =
+        listOf("L", "O", "C", "K", "E", "D").map { ch ->
+          composeRule.onNode(
+            hasText(ch) and hasAnyAncestor(hasTestTag("journal_grid_protected_overlay_$id")),
+            useUnmergedTree = true,
+          ).assertIsDisplayed().getUnclippedBoundsInRoot().top
+        }
+      assertTrue(
+        "Vertical LOCKED letters must stack strictly top-to-bottom: $letterTops",
+        letterTops.zipWithNext().all { (a, b) -> a < b },
+      )
       composeRule.onNode(
         hasText("Protected Journal") and hasAnyAncestor(hasTestTag("journal_grid_card_$id")),
         useUnmergedTree = true,
@@ -296,10 +307,17 @@ class ProtectedJournalCoverTest {
       composeRule.onNodeWithTag("journal_grid_cover_image_$id", useUnmergedTree = true).assertIsDisplayed()
       composeRule.onNodeWithTag("journal_grid_spine_$id", useUnmergedTree = true).assertIsDisplayed()
       composeRule.onNodeWithTag("journal_lock_badge_$id", useUnmergedTree = true).assertIsDisplayed()
-      composeRule.onNode(
-        hasText("LOCKED") and hasAnyAncestor(hasTestTag("journal_grid_protected_overlay_$id")),
-        useUnmergedTree = true,
-      ).assertIsDisplayed()
+      val restartedLetterTops =
+        listOf("L", "O", "C", "K", "E", "D").map { ch ->
+          composeRule.onNode(
+            hasText(ch) and hasAnyAncestor(hasTestTag("journal_grid_protected_overlay_$id")),
+            useUnmergedTree = true,
+          ).assertIsDisplayed().getUnclippedBoundsInRoot().top
+        }
+      assertTrue(
+        "Vertical LOCKED letters must stack strictly top-to-bottom after restart: $restartedLetterTops",
+        restartedLetterTops.zipWithNext().all { (a, b) -> a < b },
+      )
 
       // 6. Second unlock & relock cycle + removing protection -> cover path & bytes remain intact
       composeRule.onNodeWithTag("journal_library_grid").performScrollToNode(hasTestTag("journal_grid_card_$id"))

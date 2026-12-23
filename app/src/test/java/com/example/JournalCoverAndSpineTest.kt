@@ -131,10 +131,10 @@ class JournalCoverAndSpineTest {
       val spineBounds = spineNode.getUnclippedBoundsInRoot()
       val coverBounds = coverNode.getUnclippedBoundsInRoot()
 
-      // Left spine strip sits cleanly to the left of the cover photo and is never covered by it
+      // Spiral binding integrates physically inside the cover silhouette (inset cutouts + curved loops).
       assertTrue(
-        "Spine right edge (${spineBounds.right}) must not exceed cover left edge (${coverBounds.left})",
-        spineBounds.right <= coverBounds.left,
+        "Integrated binding (${spineBounds.left}..${spineBounds.right}) must sit within cover bounds (${coverBounds.left}..${coverBounds.right})",
+        spineBounds.left >= coverBounds.left && spineBounds.right <= coverBounds.right,
       )
       assertTrue("Notebook card remains portrait", (cardBounds.bottom - cardBounds.top) > (cardBounds.right - cardBounds.left))
 
@@ -368,7 +368,7 @@ class JournalCoverAndSpineTest {
 
       val db =
         Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-          .addMigrations(AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6)
+          .addMigrations(AppDatabase.MIGRATION_3_4, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
           .build()
       try {
         val repo = RoomJournalRepository(db.journalDao(), Dispatchers.Unconfined)
@@ -491,8 +491,8 @@ class JournalCoverAndSpineTest {
           .assertIsDisplayed()
           .getUnclippedBoundsInRoot()
       assertTrue(
-        "Spine right edge (${spineBounds.right}) must not exceed cover left edge (${coverBounds.left})",
-        spineBounds.right <= coverBounds.left,
+        "Integrated binding (${spineBounds.left}..${spineBounds.right}) must sit within cover bounds (${coverBounds.left}..${coverBounds.right})",
+        spineBounds.left >= coverBounds.left && spineBounds.right <= coverBounds.right,
       )
       composeRule.onNodeWithTag("journal_lock_badge_$id", useUnmergedTree = true).assertIsDisplayed()
       composeRule.onNodeWithTag("journal_grid_protected_overlay_$id", useUnmergedTree = true).assertIsDisplayed()

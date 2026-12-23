@@ -1,6 +1,7 @@
 package com.example.ui.journal
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LocalContentColor
@@ -11,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -30,6 +32,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.preferences.EditorWritingSurfaceConfig
+import com.example.ui.components.drawAlignedRuledPaperGuidelines
+import com.example.ui.components.exerciseBookTextStartPadding
 
 val WritingFeedbackSpansSemanticsKey =
   SemanticsPropertyKey<List<WritingIssueSpan>>("WritingFeedbackSpans")
@@ -46,6 +51,7 @@ fun JournalFeedbackTextField(
   cursorBrush: Brush,
   modifier: Modifier = Modifier,
   visualTransformation: VisualTransformation = VisualTransformation.None,
+  writingSurfaceConfig: EditorWritingSurfaceConfig? = null,
   placeholder: @Composable () -> Unit = {},
 ) {
   var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -79,9 +85,26 @@ fun JournalFeedbackTextField(
         .onFocusChanged { focusState -> onFocusChanged(focusState.isFocused) }
         .semantics { writingFeedbackSpans = visibleSpans },
     decorationBox = { innerTextField ->
+      val startGutter =
+        if (writingSurfaceConfig != null) exerciseBookTextStartPadding(writingSurfaceConfig)
+        else 0.dp
       Box(
         modifier =
-          Modifier.drawWithContent {
+          Modifier.drawBehind {
+              if (writingSurfaceConfig != null && writingSurfaceConfig.ruledPaperEnabled) {
+                val baseLineHeightPx =
+                  if (textStyle.lineHeight.isSp) textStyle.lineHeight.toPx()
+                  else 26.dp.toPx()
+                val marginLineX = (startGutter - 8.dp).coerceAtLeast(0.dp).toPx()
+                drawAlignedRuledPaperGuidelines(
+                  config = writingSurfaceConfig,
+                  textLayoutResult = textLayoutResult,
+                  defaultLineHeightPx = baseLineHeightPx,
+                  marginLineStartPx = marginLineX,
+                )
+              }
+            }
+            .drawWithContent {
             drawContent()
             val layout = textLayoutResult ?: return@drawWithContent
             val activeSpans = currentSpansState.value
@@ -153,10 +176,12 @@ fun JournalFeedbackTextField(
             }
           }
       ) {
-        if (value.text.isEmpty()) {
-          placeholder()
+        Box(modifier = Modifier.padding(start = startGutter)) {
+          if (value.text.isEmpty()) {
+            placeholder()
+          }
+          innerTextField()
         }
-        innerTextField()
       }
     },
   )

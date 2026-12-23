@@ -67,6 +67,27 @@ object LocalImageStorageHelper {
       )
     }
 
+  suspend fun saveWallpaperFromAsset(context: Context, assetUri: String): Result<String> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val relPath =
+          resolveAssetRelativePath(assetUri) ?: error("Invalid curated cover path.")
+        val appContext = context.applicationContext
+        val dir = File(appContext.filesDir, WALLPAPERS_DIR).apply { mkdirs() }
+        val ext = relPath.substringAfterLast('.', "jpg").ifBlank { "jpg" }
+        val destFile =
+          File(
+            dir,
+            "mandms_transparent_wallpaper_${System.currentTimeMillis()}_${System.nanoTime()}.$ext",
+          )
+        appContext.assets.open(relPath).use { input ->
+          FileOutputStream(destFile).use { output -> input.copyTo(output) }
+        }
+        destFile.takeIf { it.exists() && it.length() > 0L }?.absolutePath
+          ?: error("Failed to copy curated cover to app storage.")
+      }
+    }
+
   suspend fun deleteWallpaperFile(context: Context, path: String?) =
     withContext(Dispatchers.IO) {
       if (path.isNullOrBlank()) return@withContext

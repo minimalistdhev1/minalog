@@ -1,8 +1,10 @@
 package com.example.data.repository
 
+import com.example.data.preferences.AffirmationScheduleConfig
 import com.example.data.preferences.AppAccentPreset
 import com.example.data.preferences.AppFontFamily
 import com.example.data.preferences.BindingMode
+import com.example.data.preferences.EditorWritingSurfaceConfig
 import com.example.data.preferences.HomeSortOrder
 import com.example.data.preferences.JournalLibraryViewMode
 import com.example.data.preferences.NotebookBindingConfig
@@ -36,6 +38,14 @@ interface PreferencesRepository {
     get() = flowOf(true)
   val notebookBindingConfig: Flow<NotebookBindingConfig>
     get() = flowOf(NotebookBindingConfig())
+  val affirmationScheduleConfig: Flow<AffirmationScheduleConfig>
+    get() = flowOf(AffirmationScheduleConfig())
+  val notesWritingSurfaceConfig: Flow<EditorWritingSurfaceConfig>
+    get() = flowOf(EditorWritingSurfaceConfig())
+  val journalsWritingSurfaceConfig: Flow<EditorWritingSurfaceConfig>
+    get() = flowOf(EditorWritingSurfaceConfig())
+  val savedCustomTextColors: Flow<List<Int>>
+    get() = flowOf(emptyList())
   val widgetDefaults: Flow<WidgetDefaultsConfig>
   val selectedAffirmationId: Flow<Long?>
 
@@ -74,7 +84,19 @@ interface PreferencesRepository {
 
   suspend fun setNotebookBindingConfig(config: NotebookBindingConfig) {}
 
+  suspend fun setAffirmationScheduleConfig(config: AffirmationScheduleConfig) {}
+
+  suspend fun setNotesWritingSurfaceConfig(config: EditorWritingSurfaceConfig) {}
+
+  suspend fun setJournalsWritingSurfaceConfig(config: EditorWritingSurfaceConfig) {}
+
   suspend fun setHomeViewMode(filter: NoteFilter, mode: JournalLibraryViewMode) {}
+
+  suspend fun addSavedCustomTextColor(argb: Int) {}
+
+  suspend fun removeSavedCustomTextColor(argb: Int) {}
+
+  suspend fun setSavedCustomTextColors(colors: List<Int>) {}
 
   suspend fun setWidgetDefaults(defaults: WidgetDefaultsConfig)
 
@@ -103,6 +125,13 @@ class DefaultPreferencesRepository(private val dataStore: UserPreferencesDataSto
   override val homeSortOrder: Flow<HomeSortOrder> = dataStore.homeSortOrder
   override val notebookRimEnabled: Flow<Boolean> = dataStore.notebookRimEnabled
   override val notebookBindingConfig: Flow<NotebookBindingConfig> = dataStore.notebookBindingConfig
+  override val affirmationScheduleConfig: Flow<AffirmationScheduleConfig> =
+    dataStore.affirmationScheduleConfig
+  override val notesWritingSurfaceConfig: Flow<EditorWritingSurfaceConfig> =
+    dataStore.notesWritingSurfaceConfig
+  override val journalsWritingSurfaceConfig: Flow<EditorWritingSurfaceConfig> =
+    dataStore.journalsWritingSurfaceConfig
+  override val savedCustomTextColors: Flow<List<Int>> = dataStore.savedCustomTextColors
   override val widgetDefaults: Flow<WidgetDefaultsConfig> = dataStore.widgetDefaults
   override val selectedAffirmationId: Flow<Long?> = dataStore.selectedAffirmationId
 
@@ -153,8 +182,26 @@ class DefaultPreferencesRepository(private val dataStore: UserPreferencesDataSto
   override suspend fun setNotebookBindingConfig(config: NotebookBindingConfig) =
     dataStore.setNotebookBindingConfig(config)
 
+  override suspend fun setAffirmationScheduleConfig(config: AffirmationScheduleConfig) =
+    dataStore.setAffirmationScheduleConfig(config)
+
+  override suspend fun setNotesWritingSurfaceConfig(config: EditorWritingSurfaceConfig) =
+    dataStore.setNotesWritingSurfaceConfig(config)
+
+  override suspend fun setJournalsWritingSurfaceConfig(config: EditorWritingSurfaceConfig) =
+    dataStore.setJournalsWritingSurfaceConfig(config)
+
   override suspend fun setHomeViewMode(filter: NoteFilter, mode: JournalLibraryViewMode) =
     dataStore.setHomeViewMode(filter, mode)
+
+  override suspend fun addSavedCustomTextColor(argb: Int) =
+    dataStore.addSavedCustomTextColor(argb)
+
+  override suspend fun removeSavedCustomTextColor(argb: Int) =
+    dataStore.removeSavedCustomTextColor(argb)
+
+  override suspend fun setSavedCustomTextColors(colors: List<Int>) =
+    dataStore.setSavedCustomTextColors(colors)
 
   override suspend fun setWidgetDefaults(defaults: WidgetDefaultsConfig) =
     dataStore.setWidgetDefaults(defaults)

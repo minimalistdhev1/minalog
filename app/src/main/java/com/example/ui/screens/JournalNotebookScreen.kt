@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -83,7 +84,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -116,6 +120,12 @@ import com.example.ui.journal.AndroidSystemSpellCheckerClient
 import com.example.ui.journal.AndroidWritingLocaleProvider
 import com.example.ui.journal.AutoCapitalizeHelper
 import com.example.ui.journal.AutoListFormatter
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.sp
+import com.example.data.preferences.EditorWritingSurfaceConfig
+import com.example.ui.components.CoverContrastHelper
+import com.example.ui.components.CoverContrastPromptDialog
+import com.example.ui.components.NotebookWritingSurfaceContainer
 import com.example.ui.journal.JournalFeedbackTextField
 import com.example.ui.journal.JournalWritingFeedbackEngine
 import com.example.ui.journal.JournalWritingSuggestionsBar
@@ -201,6 +211,12 @@ fun JournalNotebookScreen(
   onSetSpineColor: (Int) -> Unit = {},
   onRandomizeSpineColor: () -> Unit = {},
   onToggleFavourite: () -> Unit = {},
+  writingSurfaceConfig: EditorWritingSurfaceConfig = EditorWritingSurfaceConfig(),
+  textColorArgb: Int? = null,
+  onUpdateTextColor: (Int?) -> Unit = {},
+  savedCustomTextColors: List<Int> = emptyList(),
+  onSaveCustomTextColor: (Int) -> Unit = {},
+  onRemoveCustomTextColor: (Int) -> Unit = {},
 ) {
   val context = LocalContext.current
   val activity = context as? FragmentActivity
@@ -240,6 +256,7 @@ fun JournalNotebookScreen(
   var renameInput by remember { mutableStateOf("") }
   var showCoverOptionsDialog by remember { mutableStateOf(false) }
   var showSpineColorDialog by remember { mutableStateOf(false) }
+  var showTextColorDialog by remember { mutableStateOf(false) }
   var showDisclosureDialog by remember { mutableStateOf(false) }
   var showSetupDialog by remember { mutableStateOf(false) }
   var showManageDialog by remember { mutableStateOf(false) }
@@ -627,6 +644,9 @@ fun JournalNotebookScreen(
     )
   }
 
+  var pendingJournalContrastColor by remember { mutableStateOf<Int?>(null) }
+  val defaultJournalTextArgb = MaterialTheme.colorScheme.onSurface.toArgb()
+
   if (showCoverOptionsDialog) {
     JournalCoverPickerDialog(
       journalTitle = uiState.journalName,
@@ -639,6 +659,17 @@ fun JournalNotebookScreen(
       onSelectCuratedCover = { assetUri ->
         showCoverOptionsDialog = false
         onUpdateCoverImage(assetUri)
+        scope.launch {
+          val analysis =
+            CoverContrastHelper.analyzeCoverPath(
+              context = context,
+              coverPath = assetUri,
+              currentTextColorArgb = textColorArgb ?: defaultJournalTextArgb,
+            )
+          if (analysis?.needsAdjustment == true) {
+            pendingJournalContrastColor = analysis.recommendedTextColorArgb
+          }
+        }
       },
       onOpenSpineCustomizer = {
         showCoverOptionsDialog = false
@@ -649,6 +680,35 @@ fun JournalNotebookScreen(
         onUpdateCoverImage(null)
       },
       onDismiss = { showCoverOptionsDialog = false },
+    )
+  }
+
+  if (showTextColorDialog) {
+    com.example.ui.components.TextColorCustomizerDialog(
+      title = "Adjust Text Colour",
+      currentTextColorArgb = textColorArgb,
+      coverPath = uiState.coverImagePath,
+      previewText =
+        contentFieldValue.text.ifBlank { titleFieldValue.text.ifBlank { uiState.journalName } },
+      savedCustomColors = savedCustomTextColors,
+      onApplyColor = { chosen ->
+        onUpdateTextColor(chosen)
+        showTextColorDialog = false
+      },
+      onSaveCustomColor = onSaveCustomTextColor,
+      onRemoveCustomColor = onRemoveCustomTextColor,
+      onDismiss = { showTextColorDialog = false },
+    )
+  }
+
+  pendingJournalContrastColor?.let { suggestedColor ->
+    CoverContrastPromptDialog(
+      recommendedColorArgb = suggestedColor,
+      onAccept = { acceptedColor ->
+        pendingJournalContrastColor = null
+        onUpdateTextColor(acceptedColor)
+      },
+      onDecline = { pendingJournalContrastColor = null },
     )
   }
 
@@ -1168,6 +1228,15 @@ fun JournalNotebookScreen(
                   modifier = Modifier.testTag("journal_cover_button"),
                 )
                 DropdownMenuItem(
+                  text = { Text("Adjust text colour", maxLines = 2, softWrap = true) },
+                  leadingIcon = { Icon(imageVector = Icons.Outlined.Palette, contentDescription = null) },
+                  onClick = {
+                    showMoreOptionsMenu = false
+                    showTextColorDialog = true
+                  },
+                  modifier = Modifier.testTag("journal_text_color_button"),
+                )
+                DropdownMenuItem(
                   text = { Text("Accent Colour", maxLines = 2, softWrap = true) },
                   leadingIcon = { Icon(imageVector = Icons.Outlined.Palette, contentDescription = null) },
                   onClick = {
@@ -1373,6 +1442,54 @@ fun JournalNotebookScreen(
       modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp, vertical = 8.dp),
       contentAlignment = Alignment.TopCenter,
     ) {
+      var isJournalCoverDark by remember(uiState.coverImagePath) { mutableStateOf<Boolean?>(null) }
+      LaunchedEffect(uiState.coverImagePath) {
+        val path = uiState.coverImagePath
+        isJournalCoverDark =
+          if (path.isNullOrBlank()) null
+          else {
+            CoverContrastHelper.analyzeCoverPath(
+              context = context.applicationContext,
+              coverPath = path,
+              currentTextColorArgb = CoverContrastHelper.DARK_INK_ARGB,
+            )?.isDarkBackground
+          }
+      }
+      val isDarkJournalSurface =
+        isJournalCoverDark ?: (MaterialTheme.colorScheme.surfaceContainerLow.luminance() < 0.45f)
+      val isRainbowJournalText = com.example.ui.components.isRainbowPopColor(textColorArgb)
+      val effectiveJournalTextColor =
+        when {
+          isRainbowJournalText ->
+            Color(com.example.ui.components.TextColorPaletteCatalog.fallbackInkForRainbow(isDarkJournalSurface))
+          textColorArgb != null -> Color(textColorArgb)
+          else -> MaterialTheme.colorScheme.onSurface
+        }
+      val journalTitleVisualTransformation =
+        remember(isRainbowJournalText, isDarkJournalSurface) {
+          if (isRainbowJournalText) {
+            com.example.ui.components.TextColorPaletteCatalog.rainbowPopVisualTransformation(
+              isDarkBackground = isDarkJournalSurface
+            )
+          } else {
+            androidx.compose.ui.text.input.VisualTransformation.None
+          }
+        }
+      var journalCoverBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+      LaunchedEffect(uiState.coverImagePath, uiState.isProtected, uiState.isUnlocked) {
+        val path = uiState.coverImagePath
+        journalCoverBitmap =
+          if (path.isNullOrBlank() || (uiState.isProtected && !uiState.isUnlocked)) {
+            null
+          } else {
+            LocalImageStorageHelper.loadImageBitmap(
+              path = path,
+              maxDimPx = LocalImageStorageHelper.PREVIEW_MAX_DIM_PX,
+              context = context.applicationContext,
+            )
+          }
+      }
+
       // Soft-copy rectangular book surface with saved spine accent colour
       Surface(
         shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 18.dp, bottomEnd = 18.dp),
@@ -1391,13 +1508,30 @@ fun JournalNotebookScreen(
                 .testTag("journal_notebook_spine")
           )
 
-          Column(
-            modifier =
-              Modifier.weight(1f)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+          NotebookWritingSurfaceContainer(
+            config = writingSurfaceConfig,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
           ) {
+            val jcBmp = journalCoverBitmap
+            if (jcBmp != null) {
+              // Preserve original cover artwork directly with NO unwanted whitish overlay
+              Image(
+                bitmap = jcBmp,
+                contentDescription = "Journal cover background",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize().testTag("journal_cover_background"),
+              )
+            }
+
+            Column(
+              modifier =
+                Modifier.fillMaxSize()
+                  .verticalScroll(rememberScrollState())
+                  .padding(
+                    horizontal = 20.dp,
+                    vertical = if (writingSurfaceConfig.bindingEnabled) 36.dp else 16.dp,
+                  )
+            ) {
             if (currentPage != null) {
               Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1447,9 +1581,10 @@ fun JournalNotebookScreen(
                 feedbackSpans = titleFeedbackSpans,
                 isFeedbackVisible = isEditingActive && isTitleFocused,
                 onFocusChanged = { focused -> isTitleFocused = focused },
+                visualTransformation = journalTitleVisualTransformation,
                 textStyle =
                   MaterialTheme.typography.headlineSmall.copy(
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = effectiveJournalTextColor
                   ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 modifier = Modifier.fillMaxWidth().testTag("journal_page_title_input"),
@@ -1457,19 +1592,34 @@ fun JournalNotebookScreen(
                   Text(
                     text = "Page heading (optional)",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    color = effectiveJournalTextColor.copy(alpha = 0.55f),
                   )
                 },
               )
 
               Spacer(modifier = Modifier.height(10.dp))
-              HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+              HorizontalDivider(color = effectiveJournalTextColor.copy(alpha = 0.22f))
               Spacer(modifier = Modifier.height(12.dp))
 
               val listMarkerColor = MaterialTheme.colorScheme.primary
               val listVisualTransformation =
-                remember(listMarkerColor) {
-                  AutoListFormatter.visualTransformation(markerColor = listMarkerColor)
+                remember(listMarkerColor, isRainbowJournalText, isDarkJournalSurface) {
+                  val baseList = AutoListFormatter.visualTransformation(markerColor = listMarkerColor)
+                  if (isRainbowJournalText) {
+                    com.example.ui.components.TextColorPaletteCatalog.rainbowPopVisualTransformation(
+                      base = baseList,
+                      isDarkBackground = isDarkJournalSurface,
+                    )
+                  } else {
+                    baseList
+                  }
+                }
+              val baseJournalStyle = MaterialTheme.typography.bodyLarge
+              val resolvedJournalLineHeight =
+                if (writingSurfaceConfig.ruledPaperEnabled && writingSurfaceConfig.lineSpacingExtraDp > 0f) {
+                  (baseJournalStyle.fontSize.value + 10f + writingSurfaceConfig.lineSpacingExtraDp).sp
+                } else {
+                  baseJournalStyle.lineHeight
                 }
               JournalFeedbackTextField(
                 value = contentFieldValue,
@@ -1486,9 +1636,11 @@ fun JournalNotebookScreen(
                 isFeedbackVisible = isEditingActive && isContentFocused,
                 onFocusChanged = { focused -> isContentFocused = focused },
                 visualTransformation = listVisualTransformation,
+                writingSurfaceConfig = writingSurfaceConfig,
                 textStyle =
-                  MaterialTheme.typography.bodyLarge.copy(
-                    color = MaterialTheme.colorScheme.onSurface
+                  baseJournalStyle.copy(
+                    color = effectiveJournalTextColor,
+                    lineHeight = resolvedJournalLineHeight,
                   ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 modifier =
@@ -1499,8 +1651,8 @@ fun JournalNotebookScreen(
                 placeholder = {
                   Text(
                     text = "Write on this page…",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    style = baseJournalStyle,
+                    color = effectiveJournalTextColor.copy(alpha = 0.55f),
                   )
                 },
               )
@@ -1534,6 +1686,7 @@ fun JournalNotebookScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
+          }
           }
         }
       }

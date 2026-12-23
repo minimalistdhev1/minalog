@@ -114,6 +114,11 @@ fun SettingsScreen(
   widgetDefaults: WidgetDefaultsConfig,
   homeSortOrder: HomeSortOrder = HomeSortOrder.NEWEST_FIRST,
   journalLibraryViewMode: JournalLibraryViewMode = JournalLibraryViewMode.LIST,
+  notesWritingSurfaceConfig: com.example.data.preferences.EditorWritingSurfaceConfig =
+    com.example.data.preferences.EditorWritingSurfaceConfig(),
+  journalsWritingSurfaceConfig: com.example.data.preferences.EditorWritingSurfaceConfig =
+    com.example.data.preferences.EditorWritingSurfaceConfig(),
+  trashItemCount: Int = 0,
   protectedOverviews: List<ProtectedItemOverview> = emptyList(),
   onThemeModeSelected: (ThemeMode) -> Unit,
   onAppFontFamilySelected: (AppFontFamily) -> Unit,
@@ -203,6 +208,9 @@ fun SettingsScreen(
   onEnableBiometricForRestoredItem: (ProtectedScope, Long, Cipher, Boolean) -> Unit =
     { _, _, _, _ -> },
   onClearBackupExportMessages: () -> Unit = {},
+  onUpdateNotesWritingSurface: (com.example.data.preferences.EditorWritingSurfaceConfig) -> Unit = {},
+  onUpdateJournalsWritingSurface: (com.example.data.preferences.EditorWritingSurfaceConfig) -> Unit = {},
+  onOpenTrash: () -> Unit = {},
   onNavigateBack: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -422,6 +430,8 @@ fun SettingsScreen(
             null -> {
               settingsCategoryHubContent(
                 onSelectCategory = { selectedCategory = it },
+                onOpenTrash = onOpenTrash,
+                trashCount = trashItemCount,
               )
             }
 
@@ -432,6 +442,22 @@ fun SettingsScreen(
                 onHomeSortOrderSelected = onHomeSortOrderSelected,
                 onJournalLibraryViewModeSelected = onJournalLibraryViewModeSelected,
               )
+              item(key = "notes_writing_surface_settings") {
+                com.example.ui.components.WritingSurfaceSettingsCard(
+                  title = "Notes writing surface",
+                  tagPrefix = "notes",
+                  config = notesWritingSurfaceConfig,
+                  onUpdateConfig = onUpdateNotesWritingSurface,
+                )
+              }
+              item(key = "journals_writing_surface_settings") {
+                com.example.ui.components.WritingSurfaceSettingsCard(
+                  title = "Journals writing surface",
+                  tagPrefix = "journals",
+                  config = journalsWritingSurfaceConfig,
+                  onUpdateConfig = onUpdateJournalsWritingSurface,
+                )
+              }
               fontsTabContent(
                 context = context,
                 appFontFamily = appFontFamily,

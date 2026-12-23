@@ -440,13 +440,13 @@ class CuratedCoverLibraryTest {
         composeRule.onAllNodesWithTag("editor_more_button").fetchSemanticsNodes().isNotEmpty()
       }
 
-      // Open overflow menu -> "Add Wallpaper" -> "Minalog Covers" -> filter Blue -> select & apply
+      // Open overflow menu -> "Add Cover / Wallpaper" -> "Minalog Covers" -> filter Blue -> select & apply
       composeRule.onNodeWithTag("editor_more_button").performClick()
       waitUntilCondition {
         composeRule.mainClock.advanceTimeBy(50)
-        composeRule.onAllNodesWithText("Add Wallpaper").fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithText("Add Cover / Wallpaper").fetchSemanticsNodes().isNotEmpty()
       }
-      composeRule.onNodeWithText("Add Wallpaper").assertIsDisplayed()
+      composeRule.onNodeWithText("Add Cover / Wallpaper").assertIsDisplayed()
       composeRule.onNodeWithTag("editor_wallpaper_menu_item").performClick()
 
       waitUntilCondition {
@@ -498,13 +498,19 @@ class CuratedCoverLibraryTest {
       }
       composeRule.onNodeWithTag("editor_wallpaper_background").assertIsDisplayed()
 
-      // Menu now reads "Replace Wallpaper"
+      // Dismiss optional cover contrast prompt if shown for dark/saturated covers
+      if (composeRule.onAllNodesWithTag("cover_contrast_keep_button").fetchSemanticsNodes().isNotEmpty()) {
+        composeRule.onNodeWithTag("cover_contrast_keep_button").performClick()
+        composeRule.waitForIdle()
+      }
+
+      // Menu now reads "Replace Cover / Wallpaper"
       composeRule.onNodeWithTag("editor_more_button").performClick()
       waitUntilCondition {
         composeRule.mainClock.advanceTimeBy(50)
-        composeRule.onAllNodesWithText("Replace Wallpaper").fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithText("Replace Cover / Wallpaper").fetchSemanticsNodes().isNotEmpty()
       }
-      composeRule.onNodeWithText("Replace Wallpaper").assertIsDisplayed()
+      composeRule.onNodeWithText("Replace Cover / Wallpaper").assertIsDisplayed()
     } finally {
       runBlocking {
         if (targetNoteId > 0L) container.noteRepository.deleteNote(targetNoteId)

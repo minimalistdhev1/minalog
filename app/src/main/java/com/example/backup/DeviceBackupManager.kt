@@ -444,13 +444,13 @@ class DeviceBackupManager(
 
         val updatedNotes =
           session.payload.notes.map { note ->
-            val newWallpaper = restoredNoteWallpaperPathsById[note.id]
+            val newWallpaper = restoredNoteWallpaperPathsById[note.id] ?: note.wallpaperPath
             note.copy(wallpaperPath = newWallpaper)
           }
 
         val updatedJournals =
           session.payload.journals.map { journal ->
-            val newCover = restoredCoverPathsByJournalId[journal.id]
+            val newCover = restoredCoverPathsByJournalId[journal.id] ?: journal.coverImagePath
             journal.copy(coverImagePath = newCover)
           }
 
@@ -577,16 +577,19 @@ class DeviceBackupManager(
       }
     val widgetDefaults = preferencesRepository.widgetDefaults.first()
 
+    val savedCustomTextColors = preferencesRepository.savedCustomTextColors.first()
+    val affirmationSchedule = preferencesRepository.affirmationScheduleConfig.first()
+
     val mediaToPack = mutableListOf<Pair<BackupMediaManifestEntry, File>>()
     val coverMap = mutableMapOf<Long, String>()
     val noteWallpaperMap = mutableMapOf<Long, String>()
     val audioMap = mutableMapOf<Long, String>()
     var skippedMissing = 0
 
-    // Gather per-note wallpaper images
+    // Gather per-note wallpaper images (skipping bundled asset:// covers which are preserved as URIs)
     notes.forEach { note ->
       val path = note.wallpaperPath
-      if (!path.isNullOrBlank()) {
+      if (!path.isNullOrBlank() && !path.startsWith(LocalImageStorageHelper.ASSET_URI_PREFIX)) {
         val file = LocalImageStorageHelper.resolveReadableImageFile(path, appContext)
         if (file != null && file.exists() && file.isFile && file.length() > 0L) {
           val archivePath = "${BackupConstants.MEDIA_NOTE_WALLPAPERS_DIR}${note.id}_${file.name}"
@@ -607,8 +610,12 @@ class DeviceBackupManager(
       }
     }
 
-    // Gather journal cover pictures (including locked protected journals via naming convention)
+    // Gather journal cover pictures (including locked protected journals via naming convention; skip bundled asset:// covers)
     journals.forEach { journal ->
+      val coverPath = journal.coverImagePath
+      if (coverPath?.startsWith(LocalImageStorageHelper.ASSET_URI_PREFIX) == true) {
+        return@forEach
+      }
       val file = resolveJournalCoverFileForBackup(journal)
       if (file != null && file.exists() && file.isFile && file.length() > 0L) {
         val archivePath = "${BackupConstants.MEDIA_COVERS_DIR}${journal.id}_${file.name}"
@@ -623,7 +630,7 @@ class DeviceBackupManager(
           ) to file
         )
         coverMap[journal.id] = archivePath
-      } else if (!journal.coverImagePath.isNullOrBlank()) {
+      } else if (!coverPath.isNullOrBlank()) {
         skippedMissing++
       }
     }
@@ -714,6 +721,13 @@ class DeviceBackupManager(
         widgetDefaultsFontFamily = widgetDefaults.fontFamily.name,
         widgetDefaultsLayoutPreset = widgetDefaults.layoutPreset.name,
         widgetDefaultsAppearanceMode = widgetDefaults.appearanceMode.name,
+        savedCustomTextColorsHex =
+          savedCustomTextColors.map { com.example.ui.components.formatHexColor(it) },
+        affirmationHeaderTextColorArgb = affirmationSchedule.headerTextColorArgb,
+        affirmationHeaderCoverAssetUri =
+          affirmationSchedule.headerCoverPath?.takeIf {
+            it.startsWith(LocalImageStorageHelper.ASSET_URI_PREFIX)
+          },
       )
 
     val payload =
@@ -957,6 +971,18 @@ class DeviceBackupManager(
       preferencesRepository.setHomeViewMode(filter, JournalLibraryViewMode.fromStoredName(modeName))
     }
     preferencesRepository.setWidgetDefaults(widgetDefaults)
+    val restoredCustomColors =
+      prefs.savedCustomTextColorsHex.mapNotNull { com.example.ui.components.parseHexColorArgb(it) }
+    preferencesRepository.setSavedCustomTextColors(restoredCustomColors)
+    if (prefs.affirmationHeaderTextColorArgb != null || prefs.affirmationHeaderCoverAssetUri != null) {
+      val currentAff = preferencesRepository.affirmationScheduleConfig.first()
+      preferencesRepository.setAffirmationScheduleConfig(
+        currentAff.copy(
+          headerTextColorArgb = prefs.affirmationHeaderTextColorArgb ?: currentAff.headerTextColorArgb,
+          headerCoverPath = prefs.affirmationHeaderCoverAssetUri ?: currentAff.headerCoverPath,
+        )
+      )
+    }
   }
 
   private fun ensureAvailableStorage(targetDir: File, requiredBytes: Long) {

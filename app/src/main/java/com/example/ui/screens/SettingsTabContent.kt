@@ -461,19 +461,35 @@ fun LazyListScope.themesTabContent(
                 selected = widgetDefaults.colorPreset == preset,
                 onClick = { onDefaultWidgetColorPresetSelected(preset) },
                 leadingIcon = {
-                  val dotColor =
-                    if (preset == WidgetColorPreset.CUSTOM) {
-                      Color(widgetDefaults.customColorArgb)
-                    } else {
-                      Color(preset.argb)
-                    }
-                  Box(
-                    modifier =
-                      Modifier.size(14.dp)
-                        .clip(CircleShape)
-                        .background(dotColor)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
-                  )
+                  if (preset == WidgetColorPreset.RAINBOW_POP) {
+                    Box(
+                      modifier =
+                        Modifier.size(14.dp)
+                          .clip(CircleShape)
+                          .background(
+                            androidx.compose.ui.graphics.Brush.sweepGradient(
+                              com.example.ui.components.TextColorPaletteCatalog.rainbowPopSwatchPreviewColors(
+                                false
+                              )
+                            )
+                          )
+                          .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                    )
+                  } else {
+                    val dotColor =
+                      if (preset == WidgetColorPreset.CUSTOM) {
+                        Color(widgetDefaults.customColorArgb)
+                      } else {
+                        Color(preset.argb)
+                      }
+                    Box(
+                      modifier =
+                        Modifier.size(14.dp)
+                          .clip(CircleShape)
+                          .background(dotColor)
+                          .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                    )
+                  }
                 },
                 label = { Text(preset.label) },
                 modifier = Modifier.testTag("default_widget_color_${preset.name.lowercase()}"),
@@ -484,6 +500,7 @@ fun LazyListScope.themesTabContent(
             CustomHsvColorPicker(
               initialColorArgb = widgetDefaults.customColorArgb,
               onColorChanged = onDefaultWidgetCustomColorChanged,
+              showWheel = true,
             )
           }
         }

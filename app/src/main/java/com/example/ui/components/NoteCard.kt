@@ -44,7 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -69,15 +68,17 @@ fun NoteCard(
   onDeleteClick: () -> Unit = {},
   isLockedPreview: Boolean = note.isProtected,
   onWallpaperClick: (() -> Unit)? = null,
+  onToggleLockClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current.applicationContext
   var showOverflowMenu by remember { mutableStateOf(false) }
 
   var wallpaperBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+  var wallpaperAvgArgb by remember { mutableStateOf<Int?>(null) }
   LaunchedEffect(note.id, note.wallpaperPath, isLockedPreview) {
     val path = note.wallpaperPath
-    wallpaperBitmap =
+    val loaded =
       when {
         path.isNullOrBlank() -> null
         isLockedPreview ->
@@ -94,6 +95,10 @@ fun NoteCard(
             context = context,
           )
       }
+    wallpaperBitmap = loaded
+    wallpaperAvgArgb =
+      if (!isLockedPreview && loaded != null) LocalImageStorageHelper.sampleAverageColorArgb(loaded)
+      else null
   }
 
   val formattedDate =
@@ -102,6 +107,23 @@ fun NoteCard(
     }
 
   val hasWallpaper = wallpaperBitmap != null
+  val isDarkUnlockedWallpaper =
+    !isLockedPreview &&
+      wallpaperAvgArgb != null &&
+      LocalImageStorageHelper.relativeLuminanceOfArgb(wallpaperAvgArgb!!) < 0.45f
+  val primaryTextColor =
+    if (!isLockedPreview && hasWallpaper) {
+      if (isDarkUnlockedWallpaper) Color(CoverContrastHelper.LIGHT_INK_ARGB)
+      else Color(CoverContrastHelper.DARK_INK_ARGB)
+    } else {
+      MaterialTheme.colorScheme.onSurface
+    }
+  val secondaryTextColor =
+    if (!isLockedPreview && hasWallpaper) {
+      primaryTextColor.copy(alpha = 0.84f)
+    } else {
+      MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
   Surface(
     shape = MaterialTheme.shapes.medium,
@@ -126,24 +148,13 @@ fun NoteCard(
               .clip(MaterialTheme.shapes.medium)
               .testTag("note_list_wallpaper_image_${note.id}"),
         )
-        Box(
-          modifier =
-            Modifier.matchParentSize()
-              .then(
-                if (isLockedPreview) {
-                  Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha = 0.56f))
-                } else {
-                  Modifier.background(
-                    Brush.verticalGradient(
-                      listOf(
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.70f),
-                      )
-                    )
-                  )
-                }
-              )
-        )
+        if (isLockedPreview) {
+          Box(
+            modifier =
+              Modifier.matchParentSize()
+                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.52f))
+          )
+        }
       }
 
       Row(
@@ -220,7 +231,7 @@ fun NoteCard(
               Text(
                 text = note.title,
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = primaryTextColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -228,7 +239,7 @@ fun NoteCard(
               Text(
                 text = "Untitled note",
                 style = MaterialTheme.typography.titleLarge.copy(fontStyle = FontStyle.Italic),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = secondaryTextColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -246,7 +257,7 @@ fun NoteCard(
                 contentDescription = stringResource(R.string.action_favourite),
                 tint =
                   if (note.isFavourite) MaterialTheme.colorScheme.secondary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                  else secondaryTextColor,
               )
             }
 
@@ -259,7 +270,7 @@ fun NoteCard(
                 Icon(
                   imageVector = Icons.Rounded.MoreVert,
                   contentDescription = stringResource(R.string.action_more_options),
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  tint = secondaryTextColor,
                 )
               }
               DropdownMenu(
@@ -297,6 +308,19 @@ fun NoteCard(
                       modifier = Modifier.testTag("note_card_menu_wallpaper_${note.id}"),
                     )
                   }
+                }
+                if (onToggleLockClick != null && !note.isDailyAffirmation) {
+                  DropdownMenuItem(
+                    text = { Text(if (note.isProtected) "Unlock / Manage lock" else "Lock note") },
+                    leadingIcon = {
+                      Icon(imageVector = Icons.Rounded.Lock, contentDescription = null)
+                    },
+                    onClick = {
+                      showOverflowMenu = false
+                      onToggleLockClick()
+                    },
+                    modifier = Modifier.testTag("note_card_menu_lock_${note.id}"),
+                  )
                 }
                 DropdownMenuItem(
                   text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
@@ -353,7 +377,7 @@ fun NoteCard(
           Text(
             text = note.content,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = secondaryTextColor,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(end = 12.dp),
@@ -370,7 +394,7 @@ fun NoteCard(
           Text(
             text = formattedDate,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+            color = secondaryTextColor,
             modifier = Modifier.testTag("note_card_date_${note.id}"),
           )
 

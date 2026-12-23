@@ -50,6 +50,7 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
@@ -117,6 +118,12 @@ import com.example.ui.components.HomeNoteGridCard
 import com.example.ui.components.JournalCoverPickerDialog
 import com.example.ui.components.JournalSpineColorDialog
 import com.example.ui.components.MinalogSplashCard
+import com.example.data.preferences.AffirmationScheduleConfig
+import com.example.ui.components.AffirmationHeaderCoverScopeDialog
+import com.example.ui.components.CollapsibleAffirmationHeader
+import com.example.ui.components.CoverContrastHelper
+import com.example.ui.components.CoverContrastPromptDialog
+import com.example.ui.components.MiniMsCoverLibraryDialog
 import com.example.ui.components.NoteCard
 import com.example.ui.components.NoteWallpaperPickerDialog
 import com.example.ui.util.NoteShareHelper
@@ -153,6 +160,18 @@ fun NotesListScreen(
   onImportNoteWallpaperUri: (Long, Uri) -> Unit = { _, _ -> },
   onApplyCuratedNoteWallpaper: (Long, String) -> Unit = { _, _ -> },
   onRemoveNoteWallpaper: (Long) -> Unit = {},
+  affirmationScheduleConfig: AffirmationScheduleConfig = AffirmationScheduleConfig(),
+  affirmationScheduleSubtitle: String = "Your daily reminder · 06:00",
+  onToggleAffirmationHeaderCollapse: () -> Unit = {},
+  onShuffleFeaturedAffirmation: () -> Unit = {},
+  onSetAffirmationHeaderCover: (String?, Int?) -> Unit = { _, _ -> },
+  onSetAffirmationHeaderTextColor: (Int?) -> Unit = {},
+  savedCustomTextColors: List<Int> = emptyList(),
+  onSaveCustomTextColor: (Int) -> Unit = {},
+  onRemoveCustomTextColor: (Int) -> Unit = {},
+  onApplyCoverToEntireApp: (String) -> Unit = {},
+  onToggleNoteLockClick: (NoteEntity) -> Unit = {},
+  onToggleJournalLockClick: (JournalEntity) -> Unit = {},
   errorMessage: String? = null,
   onErrorDismissed: () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -168,6 +187,10 @@ fun NotesListScreen(
   var coverDialogJournalId by remember { mutableStateOf<Long?>(null) }
   var spineColorDialogJournalId by remember { mutableStateOf<Long?>(null) }
   var wallpaperDialogNoteId by remember { mutableStateOf<Long?>(null) }
+  var showHeaderCoverPicker by remember { mutableStateOf(false) }
+  var showHeaderTextColorDialog by remember { mutableStateOf(false) }
+  var pendingHeaderCoverUri by remember { mutableStateOf<String?>(null) }
+  var pendingHeaderContrast by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
   var pendingCoverPickerJournalId by remember { mutableStateOf<Long?>(null) }
   var pendingGalleryCoverPreview by remember { mutableStateOf<Pair<Long, Uri>?>(null) }
@@ -454,6 +477,78 @@ fun NotesListScreen(
     }
   }
 
+  if (showHeaderCoverPicker) {
+    MiniMsCoverLibraryDialog(
+      targetTitle = "Daily Affirmation",
+      currentCoverPath = affirmationScheduleConfig.headerCoverPath,
+      onApplyCover = { cover ->
+        showHeaderCoverPicker = false
+        pendingHeaderCoverUri = cover.assetUri
+      },
+      onDismiss = { showHeaderCoverPicker = false },
+    )
+  }
+
+  pendingHeaderCoverUri?.let { assetUri ->
+    AffirmationHeaderCoverScopeDialog(
+      onApplyToEntireApp = {
+        pendingHeaderCoverUri = null
+        onApplyCoverToEntireApp(assetUri)
+      },
+      onApplyToAffirmationOnly = {
+        pendingHeaderCoverUri = null
+        val currentInk =
+          affirmationScheduleConfig.headerTextColorArgb
+            ?: android.graphics.Color.WHITE
+        scope.launch {
+          val analysis = CoverContrastHelper.analyzeCoverPath(context, assetUri, currentInk)
+          if (analysis != null && analysis.needsAdjustment) {
+            pendingHeaderContrast = assetUri to analysis.recommendedTextColorArgb
+          } else {
+            onSetAffirmationHeaderCover(assetUri, affirmationScheduleConfig.headerTextColorArgb)
+          }
+        }
+      },
+      onDismiss = { pendingHeaderCoverUri = null },
+    )
+  }
+
+  pendingHeaderContrast?.let { (assetUri, recommendedArgb) ->
+    CoverContrastPromptDialog(
+      recommendedColorArgb = recommendedArgb,
+      onAccept = { acceptedArgb ->
+        pendingHeaderContrast = null
+        onSetAffirmationHeaderCover(assetUri, acceptedArgb)
+      },
+      onDecline = {
+        pendingHeaderContrast = null
+        onSetAffirmationHeaderCover(assetUri, affirmationScheduleConfig.headerTextColorArgb)
+      },
+    )
+  }
+
+  if (showHeaderTextColorDialog) {
+    val activeFeatured = (uiState as? NotesUiState.Success)?.featuredAffirmation
+    val effectiveCover =
+      activeFeatured?.wallpaperPath?.takeIf { it.isNotBlank() }
+        ?: affirmationScheduleConfig.headerCoverPath
+    val currentTextColor = activeFeatured?.textColorArgb ?: affirmationScheduleConfig.headerTextColorArgb
+    com.example.ui.components.TextColorCustomizerDialog(
+      title = "Adjust Affirmation Text Colour",
+      currentTextColorArgb = currentTextColor,
+      coverPath = effectiveCover,
+      previewText = activeFeatured?.content?.ifBlank { activeFeatured.title }.orEmpty(),
+      savedCustomColors = savedCustomTextColors,
+      onApplyColor = { chosen ->
+        showHeaderTextColorDialog = false
+        onSetAffirmationHeaderTextColor(chosen)
+      },
+      onSaveCustomColor = onSaveCustomTextColor,
+      onRemoveCustomColor = onRemoveCustomTextColor,
+      onDismiss = { showHeaderTextColorDialog = false },
+    )
+  }
+
   Scaffold(
     modifier = modifier.fillMaxSize(),
     containerColor = Color.Transparent,
@@ -578,16 +673,28 @@ fun NotesListScreen(
               verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
               item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
-                HomeTopHeader(onOpenSettings = onOpenSettings)
+                HomeTopHeader(
+                  onCreateNoteClick = onCreateNoteClick,
+                  onOpenSettings = onOpenSettings,
+                )
               }
               item(key = "daily_affirmation_section", span = { GridItemSpan(maxLineSpan) }) {
-                DailyAffirmationSection(
-                  note = uiState.featuredAffirmation,
-                  onClick = {
-                    val featured = uiState.featuredAffirmation
-                    if (featured != null) onNoteClick(featured.id) else onCreateAffirmationClick()
+                CollapsibleAffirmationHeader(
+                  affirmation = uiState.featuredAffirmation,
+                  subtitle = affirmationScheduleSubtitle,
+                  collapsed = affirmationScheduleConfig.headerCollapsed,
+                  headerCoverPath = affirmationScheduleConfig.headerCoverPath,
+                  headerTextColorArgb = affirmationScheduleConfig.headerTextColorArgb,
+                  onToggleCollapse = onToggleAffirmationHeaderCollapse,
+                  onToggleFavourite = onToggleFavourite,
+                  onShuffle = onShuffleFeaturedAffirmation,
+                  onOpenAffirmation = { onNoteClick(it.id) },
+                  onOpenAffirmationsScreen = onOpenAffirmations,
+                  onPickCover = { showHeaderCoverPicker = true },
+                  onRemoveCover = {
+                    onSetAffirmationHeaderCover(null, affirmationScheduleConfig.headerTextColorArgb)
                   },
-                  onViewAllClick = onOpenAffirmations,
+                  onAdjustTextColor = { showHeaderTextColorDialog = true },
                 )
               }
               item(key = "search_and_filters", span = { GridItemSpan(maxLineSpan) }) {
@@ -631,6 +738,7 @@ fun NotesListScreen(
                             { wallpaperDialogNoteId = item.note.id }
                           } else null,
                         onDeleteClick = { pendingDeleteNote = item.note },
+                        onToggleLockClick = { onToggleNoteLockClick(item.note) },
                       )
                     }
                     is HomeContentItem.JournalItem -> {
@@ -646,6 +754,7 @@ fun NotesListScreen(
                         onChangeSpineColor = { spineColorDialogJournalId = item.journal.id },
                         onRandomizeSpineColor = { onRandomizeJournalSpineColor(item.journal.id) },
                         onDelete = { pendingDeleteJournal = item },
+                        onToggleLock = { onToggleJournalLockClick(item.journal) },
                       )
                     }
                     is HomeContentItem.AffirmationItem -> {
@@ -668,16 +777,28 @@ fun NotesListScreen(
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
               item(key = "header") {
-                HomeTopHeader(onOpenSettings = onOpenSettings)
+                HomeTopHeader(
+                  onCreateNoteClick = onCreateNoteClick,
+                  onOpenSettings = onOpenSettings,
+                )
               }
               item(key = "daily_affirmation_section") {
-                DailyAffirmationSection(
-                  note = uiState.featuredAffirmation,
-                  onClick = {
-                    val featured = uiState.featuredAffirmation
-                    if (featured != null) onNoteClick(featured.id) else onCreateAffirmationClick()
+                CollapsibleAffirmationHeader(
+                  affirmation = uiState.featuredAffirmation,
+                  subtitle = affirmationScheduleSubtitle,
+                  collapsed = affirmationScheduleConfig.headerCollapsed,
+                  headerCoverPath = affirmationScheduleConfig.headerCoverPath,
+                  headerTextColorArgb = affirmationScheduleConfig.headerTextColorArgb,
+                  onToggleCollapse = onToggleAffirmationHeaderCollapse,
+                  onToggleFavourite = onToggleFavourite,
+                  onShuffle = onShuffleFeaturedAffirmation,
+                  onOpenAffirmation = { onNoteClick(it.id) },
+                  onOpenAffirmationsScreen = onOpenAffirmations,
+                  onPickCover = { showHeaderCoverPicker = true },
+                  onRemoveCover = {
+                    onSetAffirmationHeaderCover(null, affirmationScheduleConfig.headerTextColorArgb)
                   },
-                  onViewAllClick = onOpenAffirmations,
+                  onAdjustTextColor = { showHeaderTextColorDialog = true },
                 )
               }
               item(key = "search_and_filters") {
@@ -722,6 +843,7 @@ fun NotesListScreen(
                             { wallpaperDialogNoteId = item.note.id }
                           } else null,
                         onDeleteClick = { pendingDeleteNote = item.note },
+                        onToggleLockClick = { onToggleNoteLockClick(item.note) },
                       )
                     }
                     is HomeContentItem.JournalItem -> {
@@ -737,6 +859,7 @@ fun NotesListScreen(
                         onChangeSpineColor = { spineColorDialogJournalId = item.journal.id },
                         onRandomizeSpineColor = { onRandomizeJournalSpineColor(item.journal.id) },
                         onDelete = { pendingDeleteJournal = item },
+                        onToggleLock = { onToggleJournalLockClick(item.journal) },
                       )
                     }
                     is HomeContentItem.AffirmationItem -> {
@@ -774,13 +897,16 @@ fun NotesListScreen(
 }
 
 @Composable
-private fun HomeTopHeader(onOpenSettings: () -> Unit) {
+private fun HomeTopHeader(
+  onCreateNoteClick: () -> Unit,
+  onOpenSettings: () -> Unit,
+) {
   Row(
     modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.Top,
   ) {
-    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
       Text(
         text = stringResource(R.string.app_name),
         style = MaterialTheme.typography.displaySmall,
@@ -795,15 +921,28 @@ private fun HomeTopHeader(onOpenSettings: () -> Unit) {
       )
     }
 
-    IconButton(
-      onClick = onOpenSettings,
-      modifier = Modifier.minimumInteractiveComponentSize().testTag("main_settings_button"),
-    ) {
-      Icon(
-        imageVector = Icons.Outlined.Settings,
-        contentDescription = stringResource(R.string.nav_settings),
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      IconButton(
+        onClick = onCreateNoteClick,
+        modifier =
+          Modifier.minimumInteractiveComponentSize().testTag("quick_create_note_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.EditNote,
+          contentDescription = stringResource(R.string.action_create_note),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      IconButton(
+        onClick = onOpenSettings,
+        modifier = Modifier.minimumInteractiveComponentSize().testTag("main_settings_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Outlined.Settings,
+          contentDescription = stringResource(R.string.nav_settings),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
     }
   }
 }

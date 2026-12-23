@@ -236,6 +236,7 @@ fun HomeJournalListCard(
   onChangeSpineColor: () -> Unit,
   onRandomizeSpineColor: () -> Unit,
   onDelete: () -> Unit,
+  onToggleLock: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current.applicationContext
@@ -422,6 +423,7 @@ fun HomeJournalListCard(
         onChangeSpineColor = onChangeSpineColor,
         onRandomizeSpineColor = onRandomizeSpineColor,
         onDelete = onDelete,
+        onToggleLock = onToggleLock,
       )
     }
   }
@@ -435,6 +437,7 @@ fun HomeNoteGridCard(
   onShareClick: () -> Unit,
   onWallpaperClick: (() -> Unit)?,
   onDeleteClick: () -> Unit,
+  onToggleLockClick: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current.applicationContext
@@ -443,9 +446,10 @@ fun HomeNoteGridCard(
   var showOverflowMenu by remember { mutableStateOf(false) }
 
   var wallpaperBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+  var wallpaperAvgArgb by remember { mutableStateOf<Int?>(null) }
   LaunchedEffect(note.id, note.wallpaperPath, isLockedPreview) {
     val path = note.wallpaperPath
-    wallpaperBitmap =
+    val loaded =
       when {
         path.isNullOrBlank() -> null
         isLockedPreview ->
@@ -462,6 +466,10 @@ fun HomeNoteGridCard(
             context = context,
           )
       }
+    wallpaperBitmap = loaded
+    wallpaperAvgArgb =
+      if (!isLockedPreview && loaded != null) LocalImageStorageHelper.sampleAverageColorArgb(loaded)
+      else null
   }
 
   val formattedDate =
@@ -493,20 +501,6 @@ fun HomeNoteGridCard(
             modifier =
               Modifier.fillMaxSize().testTag("home_grid_note_wallpaper_${note.id}"),
           )
-          if (!isLockedPreview) {
-            Box(
-              modifier =
-                Modifier.fillMaxSize()
-                  .background(
-                    Brush.verticalGradient(
-                      listOf(
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.25f),
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.80f),
-                      )
-                    )
-                  )
-            )
-          }
         }
 
         if (isLockedPreview) {
@@ -584,10 +578,20 @@ fun HomeNoteGridCard(
               }
             }
             if (note.content.isNotBlank()) {
+              val gridBodyColor =
+                if (wallpaperAvgArgb != null) {
+                  if (LocalImageStorageHelper.relativeLuminanceOfArgb(wallpaperAvgArgb!!) < 0.45f) {
+                    Color(CoverContrastHelper.LIGHT_INK_ARGB)
+                  } else {
+                    Color(CoverContrastHelper.DARK_INK_ARGB)
+                  }
+                } else {
+                  MaterialTheme.colorScheme.onSurface
+                }
               Text(
                 text = note.content,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = gridBodyColor,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
               )
@@ -663,6 +667,16 @@ fun HomeNoteGridCard(
                     )
                   }
                 }
+                if (onToggleLockClick != null && !note.isDailyAffirmation) {
+                  DropdownMenuItem(
+                    text = { Text(if (note.isProtected) "Unlock / Manage lock" else "Lock note") },
+                    onClick = {
+                      showOverflowMenu = false
+                      onToggleLockClick()
+                    },
+                    modifier = Modifier.testTag("home_grid_note_menu_lock_${note.id}"),
+                  )
+                }
                 DropdownMenuItem(
                   text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
                   onClick = {
@@ -712,6 +726,7 @@ fun HomeJournalGridCard(
   onChangeSpineColor: () -> Unit,
   onRandomizeSpineColor: () -> Unit,
   onDelete: () -> Unit,
+  onToggleLock: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current.applicationContext
@@ -874,6 +889,7 @@ fun HomeJournalGridCard(
                 onChangeSpineColor = onChangeSpineColor,
                 onRandomizeSpineColor = onRandomizeSpineColor,
                 onDelete = onDelete,
+                onToggleLock = onToggleLock,
                 compactTrigger = true,
               )
             }
@@ -1065,6 +1081,7 @@ private fun HomeJournalOverflowMenu(
   onChangeSpineColor: () -> Unit,
   onRandomizeSpineColor: () -> Unit,
   onDelete: () -> Unit,
+  onToggleLock: (() -> Unit)? = null,
   compactTrigger: Boolean = false,
 ) {
   Box {
@@ -1143,8 +1160,19 @@ private fun HomeJournalOverflowMenu(
         },
         modifier = Modifier.testTag("home_journal_menu_randomize_${journal.id}"),
       )
+      if (onToggleLock != null) {
+        DropdownMenuItem(
+          text = { Text(if (journal.isProtected) "Unlock / Manage lock" else "Lock journal") },
+          leadingIcon = { Icon(imageVector = Icons.Rounded.Lock, contentDescription = null) },
+          onClick = {
+            onExpandedChange(false)
+            onToggleLock()
+          },
+          modifier = Modifier.testTag("home_journal_menu_lock_${journal.id}"),
+        )
+      }
       DropdownMenuItem(
-        text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+        text = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
         leadingIcon = {
           Icon(
             imageVector = Icons.Outlined.Delete,

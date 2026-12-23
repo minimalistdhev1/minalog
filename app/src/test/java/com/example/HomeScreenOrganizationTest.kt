@@ -186,7 +186,7 @@ class HomeScreenOrganizationTest {
 
     // 2. Search bar left-aligned, ~82% width, and comfortable >= 48dp height
     val searchBounds = composeRule.onNodeWithTag("search_bar_container").getUnclippedBoundsInRoot()
-    val headerBounds = composeRule.onNodeWithTag("daily_affirmation_section").getUnclippedBoundsInRoot()
+    val headerBounds = composeRule.onNodeWithTag("collapsible_affirmation_header").getUnclippedBoundsInRoot()
     val widthRatio = searchBounds.width.value / headerBounds.width.value
     assertTrue("Expected ~82% width ratio, was $widthRatio", widthRatio in 0.74f..0.88f)
     assertTrue("Expected left-aligned search bar", kotlin.math.abs(searchBounds.left.value - headerBounds.left.value) <= 2f)
@@ -206,7 +206,7 @@ class HomeScreenOrganizationTest {
     )
 
     // Scroll back up to top controls
-    composeRule.onNodeWithTag("home_list_content").performScrollToNode(hasTestTag("daily_affirmation_section"))
+    composeRule.onNodeWithTag("home_list_content").performScrollToNode(hasTestTag("collapsible_affirmation_header"))
 
     // 4. Newest First is default; Z (newest) appears above Affirmation (older)
     composeRule.onNodeWithTag("home_list_content").performScrollToNode(hasTestTag("note_card_$noteZebraId"))
@@ -290,7 +290,7 @@ class HomeScreenOrganizationTest {
     waitUntilCondition {
       composeRule.onAllNodesWithTag("home_list_content").fetchSemanticsNodes().isNotEmpty()
     }
-    composeRule.onNodeWithTag("daily_affirmation_section").assertIsDisplayed()
+    composeRule.onNodeWithTag("collapsible_affirmation_header").assertIsDisplayed()
     composeRule.onNodeWithTag("home_list_content").performScrollToNode(hasTestTag("note_card_$affirmationId"))
     composeRule.onNodeWithTag("note_card_$affirmationId").assertIsDisplayed()
     assertTrue(composeRule.onAllNodesWithTag("note_card_$noteAlphaId").fetchSemanticsNodes().isEmpty())
@@ -654,7 +654,7 @@ class HomeScreenOrganizationTest {
 
         val migratedDb =
           Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6)
+            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
         try {

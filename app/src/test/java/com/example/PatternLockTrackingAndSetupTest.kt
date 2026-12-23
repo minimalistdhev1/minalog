@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
@@ -316,13 +318,16 @@ class PatternLockTrackingAndSetupTest {
       val noteId = createdNoteId
 
       composeRule.waitUntil(5_000) {
-        composeRule.onAllNodesWithTag("note_card_$noteId").fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithTag("home_list_content").fetchSemanticsNodes().isNotEmpty()
       }
+      composeRule.onNodeWithTag("home_list_content").performScrollToNode(hasTestTag("note_card_$noteId"))
       composeRule.onNodeWithTag("note_card_$noteId").performClick()
       composeRule.waitUntil(5_000) {
         composeRule.onAllNodesWithText("Continuous drag verified.").fetchSemanticsNodes().isNotEmpty() &&
-          composeRule.onAllNodesWithTag("editor_protection_button").fetchSemanticsNodes().isNotEmpty()
+          composeRule.onAllNodesWithTag("editor_more_button").fetchSemanticsNodes().isNotEmpty()
       }
+      composeRule.onNodeWithTag("editor_more_button").performClick()
+      composeRule.waitForIdle()
       composeRule.onNodeWithTag("editor_protection_button").performClick()
       composeRule.waitForIdle()
       composeRule.onNodeWithTag("security_disclosure_continue").performClick()
@@ -452,8 +457,10 @@ class PatternLockTrackingAndSetupTest {
 
       // Lock the note now so SecurityUnlockGate appears
       composeRule.waitUntil(5_000) {
-        composeRule.onAllNodes(hasContentDescription("Manage note lock")).fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithTag("editor_more_button").fetchSemanticsNodes().isNotEmpty()
       }
+      composeRule.onNodeWithTag("editor_more_button").performClick()
+      composeRule.waitForIdle()
       composeRule.onNodeWithTag("editor_protection_button").performClick()
       composeRule.waitUntil(5_000) {
         composeRule.onAllNodesWithTag("manage_lock_now_button").fetchSemanticsNodes().isNotEmpty()
@@ -521,8 +528,9 @@ class PatternLockTrackingAndSetupTest {
       val noteId = createdNoteId
 
       composeRule.waitUntil(5_000) {
-        composeRule.onAllNodesWithTag("note_card_$noteId").fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithTag("home_list_content").fetchSemanticsNodes().isNotEmpty()
       }
+      composeRule.onNodeWithTag("home_list_content").performScrollToNode(hasTestTag("note_card_$noteId"))
       composeRule.onNodeWithTag("note_card_$noteId").performClick()
 
       // protectNote leaves the note unlocked in session; wait for full note load before opening Manage dialog
@@ -530,8 +538,10 @@ class PatternLockTrackingAndSetupTest {
         composeRule.onAllNodesWithText("Switch from PIN to pattern.").fetchSemanticsNodes().isNotEmpty()
       }
       composeRule.waitUntil(5_000) {
-        composeRule.onAllNodesWithTag("editor_protection_button").fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithTag("editor_more_button").fetchSemanticsNodes().isNotEmpty()
       }
+      composeRule.onNodeWithTag("editor_more_button").performClick()
+      composeRule.waitForIdle()
       composeRule.onNodeWithTag("editor_protection_button").performClick()
       composeRule.waitForIdle()
       composeRule.onNodeWithTag("manage_change_auth_button").performClick()

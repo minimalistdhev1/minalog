@@ -99,10 +99,12 @@ class FinalSettingsAndRecoveryTest {
       composeRule.onNodeWithTag("editor_content_input").performTextInput("Secret body line.")
       composeRule.waitUntil(5_000) {
         composeRule
-          .onAllNodes(hasTestTag("editor_protection_button") and isEnabled())
+          .onAllNodes(hasTestTag("editor_more_button") and isEnabled())
           .fetchSemanticsNodes()
           .isNotEmpty()
       }
+      composeRule.onNodeWithTag("editor_more_button").performClick()
+      composeRule.waitForIdle()
       composeRule.onNodeWithTag("editor_protection_button").performClick()
       composeRule.waitUntil(5_000) {
         composeRule.onAllNodesWithTag("security_disclosure_continue").fetchSemanticsNodes().isNotEmpty()
@@ -158,7 +160,11 @@ class FinalSettingsAndRecoveryTest {
 
       // Lock note -> verify unlock password field has independent eye toggle that preserves input
       composeRule.waitUntil(5_000) {
-        composeRule.onAllNodes(hasContentDescription("Manage note lock")).fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithTag("editor_more_button").fetchSemanticsNodes().isNotEmpty()
+      }
+      composeRule.onNodeWithTag("editor_more_button").performClick()
+      composeRule.waitUntil(5_000) {
+        composeRule.onAllNodesWithTag("editor_protection_button").fetchSemanticsNodes().isNotEmpty()
       }
       composeRule.onNodeWithTag("editor_protection_button").performClick()
       composeRule.waitUntil(5_000) {
@@ -692,7 +698,7 @@ class FinalSettingsAndRecoveryTest {
 
       val upgraded =
         Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-          .addMigrations(AppDatabase.MIGRATION_5_6)
+          .addMigrations(AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
           .allowMainThreadQueries()
           .build()
       try {

@@ -176,11 +176,12 @@ class NotesViewModel(
   private val featuredAffirmationFlow =
     combine(
       noteRepository.observeNotes(NoteFilter.AFFIRMATIONS, ""),
-      preferencesRepository.selectedAffirmationId,
+      preferencesRepository.affirmationScheduleConfig,
       pendingDeletionManager.pendingDeletedNoteIds,
-    ) { affirmations, selectedId, pendingDeletedIds ->
+    ) { affirmations, scheduleCfg, pendingDeletedIds ->
       val visible = affirmations.filterNot { it.id in pendingDeletedIds }
-      selectedId?.let { id -> visible.firstOrNull { it.id == id } } ?: visible.firstOrNull()
+      val eval = com.example.widget.AffirmationScheduleEngine.evaluate(visible, scheduleCfg)
+      eval.activeAffirmation
     }
 
   private val filterAndViewModeFlow =
@@ -737,24 +738,16 @@ class NotesViewModel(
     pendingDeletionManager.scheduleNoteDeletion(
       noteId = noteId,
       onCommitDelete = {
-        val existing = noteRepository.getNoteById(noteId).getOrNull()
         val currentSelectedId = preferencesRepository.selectedAffirmationId.first()
         noteRepository
-          .deleteNote(noteId)
+          .moveNoteToTrash(noteId)
           .onSuccess {
-            val wp = existing?.wallpaperPath
-            if (
-              !wp.isNullOrBlank() &&
-                !noteRepository.isWallpaperPathReferencedElsewhere(wp, noteId)
-            ) {
-              LocalImageStorageHelper.deleteNoteWallpaperFile(wp)
-            }
             if (currentSelectedId == noteId) {
               preferencesRepository.setSelectedAffirmationId(null)
             }
             onWidgetDataChanged()
           }
-          .onFailure { _errorMessage.value = "Could not delete note." }
+          .onFailure { _errorMessage.value = "Could not move note to Trash." }
       },
     )
   }
@@ -764,25 +757,70 @@ class NotesViewModel(
     pendingDeletionManager.scheduleJournalDeletion(
       journalId = journalId,
       onCommitDelete = {
-        val existing = repo.getJournalById(journalId).getOrNull()
         val storedLastId = preferencesRepository.lastOpenedJournalId.first()
         repo
-          .deleteJournal(journalId)
+          .moveJournalToTrash(journalId)
           .onSuccess {
-            val coverPath = existing?.coverImagePath
-            if (
-              !coverPath.isNullOrBlank() &&
-                !repo.isCoverPathReferencedElsewhere(coverPath, journalId)
-            ) {
-              LocalImageStorageHelper.deleteJournalCoverFile(coverPath)
-            }
             if (storedLastId == journalId) {
               preferencesRepository.setLastOpenedJournalId(null)
             }
           }
-          .onFailure { _errorMessage.value = "Could not delete journal." }
+          .onFailure { _errorMessage.value = "Could not move journal to Trash." }
       },
     )
+  }
+
+  fun toggleAffirmationHeaderCollapsed() {
+    viewModelScope.launch {
+      val current = preferencesRepository.affirmationScheduleConfig.first()
+      preferencesRepository.setAffirmationScheduleConfig(
+        current.copy(headerCollapsed = !current.headerCollapsed)
+      )
+    }
+  }
+
+  fun shuffleFeaturedAffirmation() {
+    viewModelScope.launch {
+      val affirmations = noteRepository.getActiveAffirmationsOnce()
+      val current = preferencesRepository.affirmationScheduleConfig.first()
+      val shuffled =
+        com.example.widget.AffirmationScheduleEngine.shuffleNow(affirmations, current)
+          ?: return@launch
+      preferencesRepository.setAffirmationScheduleConfig(shuffled.updatedConfig)
+      preferencesRepository.setSelectedAffirmationId(shuffled.activeAffirmation?.id)
+      onWidgetDataChanged()
+    }
+  }
+
+  fun setAffirmationHeaderCover(coverPath: String?, textColorArgb: Int? = null) {
+    viewModelScope.launch {
+      val current = preferencesRepository.affirmationScheduleConfig.first()
+      val activeId = current.activeAffirmationId ?: preferencesRepository.selectedAffirmationId.first()
+      preferencesRepository.setAffirmationScheduleConfig(
+        current.copy(headerCoverPath = coverPath, headerTextColorArgb = textColorArgb)
+      )
+      if (activeId != null) {
+        noteRepository.updateWallpaperPath(activeId, coverPath)
+        if (textColorArgb != null) {
+          noteRepository.updateTextColor(activeId, textColorArgb)
+        }
+      }
+      onWidgetDataChanged()
+    }
+  }
+
+  fun setAffirmationHeaderTextColor(textColorArgb: Int?) {
+    viewModelScope.launch {
+      val current = preferencesRepository.affirmationScheduleConfig.first()
+      val activeId = current.activeAffirmationId ?: preferencesRepository.selectedAffirmationId.first()
+      preferencesRepository.setAffirmationScheduleConfig(
+        current.copy(headerTextColorArgb = textColorArgb)
+      )
+      if (activeId != null) {
+        noteRepository.updateTextColor(activeId, textColorArgb)
+      }
+      onWidgetDataChanged()
+    }
   }
 
   fun undoPendingDelete(token: Long? = null) {

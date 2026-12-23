@@ -17,6 +17,8 @@ data class JournalEntity(
   val isFavourite: Boolean = false,
   val createdAt: Long = System.currentTimeMillis(),
   val updatedAt: Long = System.currentTimeMillis(),
+  val deletedAt: Long? = null,
+  val textColorArgb: Int? = null,
 ) {
   companion object {
     const val JOURNAL_TYPE_TEXT = "TEXT"

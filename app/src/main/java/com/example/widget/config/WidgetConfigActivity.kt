@@ -122,6 +122,10 @@ class WidgetConfigActivity : ComponentActivity() {
         container.preferencesRepository.selectedAffirmationId.collectAsStateWithLifecycle(
           initialValue = null
         )
+      val savedCustomTextColors by
+        container.preferencesRepository.savedCustomTextColors.collectAsStateWithLifecycle(
+          initialValue = emptyList()
+        )
       var initialConfig by remember { mutableStateOf<WidgetInstanceConfig?>(null) }
       val scope = rememberCoroutineScope()
 
@@ -137,6 +141,13 @@ class WidgetConfigActivity : ComponentActivity() {
               initialConfig = loadedConfig,
               notes = notes,
               selectedAffirmationId = selectedAffirmationId,
+              savedCustomTextColors = savedCustomTextColors,
+              onSaveCustomTextColor = { argb ->
+                scope.launch { container.preferencesRepository.addSavedCustomTextColor(argb) }
+              },
+              onRemoveCustomTextColor = { argb ->
+                scope.launch { container.preferencesRepository.removeSavedCustomTextColor(argb) }
+              },
               onSave = { config ->
                 scope.launch {
                   container.preferencesRepository.setWidgetConfig(appWidgetId, config)
@@ -174,11 +185,15 @@ private fun WidgetConfigScreen(
   initialConfig: WidgetInstanceConfig,
   notes: List<NoteEntity>,
   selectedAffirmationId: Long?,
+  savedCustomTextColors: List<Int>,
+  onSaveCustomTextColor: (Int) -> Unit,
+  onRemoveCustomTextColor: (Int) -> Unit,
   onSave: (WidgetInstanceConfig) -> Unit,
 ) {
   var config by remember(initialConfig) { mutableStateOf(initialConfig) }
   var previewOnLightWallpaper by remember { mutableStateOf(false) }
   var selectedFontCategory by remember { mutableStateOf(FontCategory.ALL) }
+  var showFullColorDialog by remember { mutableStateOf(false) }
 
   // Protected notes stay private and are never selectable for home-screen widgets.
   val unlockedNotes = remember(notes) { notes.filter { !it.isProtected } }
@@ -213,6 +228,33 @@ private fun WidgetConfigScreen(
         note.title.ifBlank { note.content }
       }
     }?.takeIf { it.isNotBlank() } ?: stringResource(R.string.widget_default_affirmation)
+
+  if (showFullColorDialog) {
+    com.example.ui.components.TextColorCustomizerDialog(
+      title = "Widget Text Colour",
+      currentTextColorArgb = config.effectiveTextColorArgb,
+      coverPath = null,
+      previewText = previewText,
+      savedCustomColors = savedCustomTextColors,
+      onApplyColor = { chosen ->
+        showFullColorDialog = false
+        config =
+          when {
+            chosen == null -> config.copy(colorPreset = WidgetColorPreset.WHITE)
+            com.example.ui.components.isRainbowPopColor(chosen) ->
+              config.copy(colorPreset = WidgetColorPreset.RAINBOW_POP)
+            else ->
+              config.copy(
+                colorPreset = WidgetColorPreset.CUSTOM,
+                customColorArgb = chosen,
+              )
+          }
+      },
+      onSaveCustomColor = onSaveCustomTextColor,
+      onRemoveCustomColor = onRemoveCustomTextColor,
+      onDismiss = { showFullColorDialog = false },
+    )
+  }
 
   Scaffold(
     modifier = Modifier.fillMaxSize(),
@@ -346,20 +388,45 @@ private fun WidgetConfigScreen(
                     WidgetTextAlignment.RIGHT -> Alignment.CenterEnd
                   },
               ) {
-                Text(
-                  text = previewText,
-                  color = Color(config.effectiveTextColorArgb),
-                  fontSize = config.textSizeSp.sp,
-                  lineHeight = (config.textSizeSp * 1.28f).sp,
-                  fontFamily = composeFontFamilyFor(config.fontFamily),
-                  fontWeight = composeFontWeightFor(config.fontWeight),
-                  textAlign =
-                    when (config.textAlignment) {
-                      WidgetTextAlignment.LEFT -> TextAlign.Start
-                      WidgetTextAlignment.CENTRE -> TextAlign.Center
-                      WidgetTextAlignment.RIGHT -> TextAlign.End
-                    },
-                )
+                val previewIsDarkBg =
+                  when (config.appearanceMode) {
+                    WidgetAppearanceMode.NO_BACKGROUND -> !previewOnLightWallpaper
+                    WidgetAppearanceMode.LIGHT -> false
+                    WidgetAppearanceMode.DARK,
+                    WidgetAppearanceMode.AMOLED -> true
+                  }
+                val isPreviewRainbow =
+                  com.example.ui.components.isRainbowPopColor(config.effectiveTextColorArgb)
+                val previewAlignment =
+                  when (config.textAlignment) {
+                    WidgetTextAlignment.LEFT -> TextAlign.Start
+                    WidgetTextAlignment.CENTRE -> TextAlign.Center
+                    WidgetTextAlignment.RIGHT -> TextAlign.End
+                  }
+                if (isPreviewRainbow) {
+                  Text(
+                    text =
+                      com.example.ui.components.TextColorPaletteCatalog.buildRainbowPopAnnotatedString(
+                        text = previewText,
+                        isDarkBackground = previewIsDarkBg,
+                      ),
+                    fontSize = config.textSizeSp.sp,
+                    lineHeight = (config.textSizeSp * 1.28f).sp,
+                    fontFamily = composeFontFamilyFor(config.fontFamily),
+                    fontWeight = composeFontWeightFor(config.fontWeight),
+                    textAlign = previewAlignment,
+                  )
+                } else {
+                  Text(
+                    text = previewText,
+                    color = Color(config.effectiveTextColorArgb),
+                    fontSize = config.textSizeSp.sp,
+                    lineHeight = (config.textSizeSp * 1.28f).sp,
+                    fontFamily = composeFontFamilyFor(config.fontFamily),
+                    fontWeight = composeFontWeightFor(config.fontWeight),
+                    textAlign = previewAlignment,
+                  )
+                }
               }
             }
           }
@@ -436,11 +503,23 @@ private fun WidgetConfigScreen(
         // 1. Text Colour (White, Black, Blue, Custom Colour Picker)
         item {
           Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-              text = "Text Colour",
-              style = MaterialTheme.typography.titleMedium,
-              color = MaterialTheme.colorScheme.primary,
-            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "Text Colour",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+              )
+              TextButton(
+                onClick = { showFullColorDialog = true },
+                modifier = Modifier.testTag("widget_open_palette_dialog_button"),
+              ) {
+                Text("Palettes & Wheel")
+              }
+            }
             Row(
               modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -451,16 +530,32 @@ private fun WidgetConfigScreen(
                   selected = selected,
                   onClick = { config = config.copy(colorPreset = preset) },
                   leadingIcon = {
-                    val dotColor =
-                      if (preset == WidgetColorPreset.CUSTOM) Color(config.customColorArgb)
-                      else Color(preset.argb)
-                    Box(
-                      modifier =
-                        Modifier.size(14.dp)
-                          .clip(CircleShape)
-                          .background(dotColor)
-                          .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
-                    )
+                    if (preset == WidgetColorPreset.RAINBOW_POP) {
+                      Box(
+                        modifier =
+                          Modifier.size(14.dp)
+                            .clip(CircleShape)
+                            .background(
+                              Brush.sweepGradient(
+                                com.example.ui.components.TextColorPaletteCatalog.rainbowPopSwatchPreviewColors(
+                                  false
+                                )
+                              )
+                            )
+                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                      )
+                    } else {
+                      val dotColor =
+                        if (preset == WidgetColorPreset.CUSTOM) Color(config.customColorArgb)
+                        else Color(preset.argb)
+                      Box(
+                        modifier =
+                          Modifier.size(14.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                      )
+                    }
                   },
                   label = { Text(preset.label) },
                   modifier = Modifier.testTag("widget_color_${preset.name.lowercase()}"),
@@ -472,6 +567,7 @@ private fun WidgetConfigScreen(
               CustomHsvColorPicker(
                 initialColorArgb = config.customColorArgb,
                 onColorChanged = { argb -> config = config.copy(customColorArgb = argb) },
+                showWheel = true,
               )
             }
           }

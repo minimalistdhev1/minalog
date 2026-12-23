@@ -96,10 +96,10 @@ class Prompt16LibraryNotesFontsContentTest {
       composeRule
         .onNodeWithTag("journal_library_list")
         .performScrollToNode(hasTestTag("journal_card_$plainJournalId"))
+      composeRule.waitForIdle()
       composeRule.onNodeWithTag("journal_more_$plainJournalId").assertIsDisplayed().performClick()
+      composeRule.waitForIdle()
       composeRule.waitUntil(3_000) {
-        composeRule.mainClock.advanceTimeBy(50)
-        shadowOf(Looper.getMainLooper()).idle()
         composeRule.onAllNodesWithTag("journal_menu_delete_$plainJournalId").fetchSemanticsNodes().isNotEmpty()
       }
       composeRule.onNodeWithTag("journal_menu_delete_$plainJournalId").assertExists()
@@ -214,13 +214,18 @@ class Prompt16LibraryNotesFontsContentTest {
         assertNull(vm.uiState.value.activeUndoEvent)
         assertEquals(2, journalRepo.getPagesForJournalOnce(jId).getOrThrow().size)
 
-        // Delete again and let timer expire -> permanently deleted from DB
+        // Delete again and let timer expire -> moved to Trash (hidden from active list, preserved for 30-day recovery)
         vm.deleteJournal(item)
         val commitDeadline = System.currentTimeMillis() + 3_000L
-        while (journalRepo.getJournalById(jId).getOrThrow() != null && System.currentTimeMillis() < commitDeadline) {
+        while ((journalRepo.getJournalById(jId).getOrThrow()?.deletedAt == null) && System.currentTimeMillis() < commitDeadline) {
           shadowOf(Looper.getMainLooper()).idle()
           delay(25)
         }
+        val trashed = journalRepo.getJournalById(jId).getOrThrow()
+        assertNotNull(trashed?.deletedAt)
+        assertEquals(2, journalRepo.getPagesForJournalOnce(jId).getOrThrow().size)
+        // Permanent delete removes DB record and pages
+        journalRepo.deleteJournal(jId).getOrThrow()
         assertNull(journalRepo.getJournalById(jId).getOrThrow())
         assertTrue(journalRepo.getPagesForJournalOnce(jId).getOrThrow().isEmpty())
         collectJob.cancel()
@@ -247,7 +252,12 @@ class Prompt16LibraryNotesFontsContentTest {
           .getOrThrow()
       }
 
-    composeRule.waitForIdle()
+    composeRule.waitUntil(5_000) {
+      composeRule.onAllNodesWithTag("home_list_content").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule
+      .onNodeWithTag("home_list_content")
+      .performScrollToNode(hasTestTag("note_card_$noteId"))
     // Card has Favourite visible, external Share removed, Share + Delete inside three-dot overflow
     composeRule.onNodeWithTag("favourite_toggle_$noteId").assertIsDisplayed()
     assertTrue(composeRule.onAllNodesWithTag("note_share_$noteId").fetchSemanticsNodes().isEmpty())
@@ -266,6 +276,9 @@ class Prompt16LibraryNotesFontsContentTest {
     composeRule.waitForIdle()
 
     // Undone -> restored intact with content & favourite state preserved
+    composeRule
+      .onNodeWithTag("home_list_content")
+      .performScrollToNode(hasTestTag("note_card_$noteId"))
     composeRule.onNodeWithTag("note_card_$noteId").assertIsDisplayed()
     runBlocking {
       val restored = container.noteRepository.getNoteById(noteId).getOrThrow()
@@ -275,16 +288,14 @@ class Prompt16LibraryNotesFontsContentTest {
       assertTrue(restored?.isFavourite == true)
     }
 
-    // Open editor -> Lock & Favourite visible, Share & Delete inside overflow menu
+    // Open editor -> Share & Favourite visible on top bar, Delete & Protection inside overflow menu
     composeRule.onNodeWithTag("note_card_$noteId").performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("editor_protection_button").assertIsDisplayed()
+    composeRule.onNodeWithTag("editor_share_button").assertIsDisplayed()
     composeRule.onNodeWithTag("editor_favourite_button").assertIsDisplayed()
-    assertTrue(composeRule.onAllNodesWithTag("editor_share_button").fetchSemanticsNodes().isEmpty())
     assertTrue(composeRule.onAllNodesWithTag("editor_delete_button").fetchSemanticsNodes().isEmpty())
     composeRule.onNodeWithTag("editor_more_button").performClick()
     composeRule.waitForIdle()
-    composeRule.onNodeWithTag("editor_share_menu_item").assertIsDisplayed()
     composeRule.onNodeWithTag("editor_delete_menu_item").assertIsDisplayed()
   }
 
@@ -362,13 +373,16 @@ class Prompt16LibraryNotesFontsContentTest {
         assertTrue((vm.uiState.value as NotesUiState.Success).notes.any { it.id == nId })
         assertEquals(1, audioRepo.observeForNote(nId).first().size)
 
-        // Let deletion timer expire -> note and audio deleted permanently
+        // Let deletion timer expire -> note moves to Trash preserving audio for recovery, then permanent delete removes both
         vm.deleteNote(nId)
         val commitDeadline = System.currentTimeMillis() + 3_000L
-        while (noteRepo.getNoteById(nId).getOrThrow() != null && System.currentTimeMillis() < commitDeadline) {
+        while ((noteRepo.getNoteById(nId).getOrThrow()?.deletedAt == null) && System.currentTimeMillis() < commitDeadline) {
           shadowOf(Looper.getMainLooper()).idle()
           delay(25)
         }
+        assertNotNull(noteRepo.getNoteById(nId).getOrThrow()?.deletedAt)
+        assertEquals(1, audioRepo.observeForNote(nId).first().size)
+        noteRepo.deleteNote(nId).getOrThrow()
         assertNull(noteRepo.getNoteById(nId).getOrThrow())
         assertTrue(audioRepo.observeForNote(nId).first().isEmpty())
         collectJob.cancel()
@@ -451,12 +465,16 @@ class Prompt16LibraryNotesFontsContentTest {
     assertTrue(composeRule.onAllNodesWithText("Chewy").fetchSemanticsNodes().isNotEmpty())
 
     val app = composeRule.activity.application as MandMsApplication
-    runBlocking { app.container.themeManager.selectAppFontFamily(AppFontFamily.CHEWY).join() }
+    try {
+      runBlocking { app.container.themeManager.selectAppFontFamily(AppFontFamily.CHEWY).join() }
 
-    composeRule.activityRule.scenario.recreate()
-    composeRule.waitForIdle()
-    val recreatedApp = composeRule.activity.application as MandMsApplication
-    assertEquals(AppFontFamily.CHEWY, recreatedApp.container.themeManager.appFontFamily.value)
+      composeRule.activityRule.scenario.recreate()
+      composeRule.waitForIdle()
+      val recreatedApp = composeRule.activity.application as MandMsApplication
+      assertEquals(AppFontFamily.CHEWY, recreatedApp.container.themeManager.appFontFamily.value)
+    } finally {
+      runBlocking { app.container.themeManager.selectAppFontFamily(AppFontFamily.SERIF).join() }
+    }
   }
 
   @Test
@@ -505,17 +523,28 @@ class Prompt16LibraryNotesFontsContentTest {
     }
 
     // UI flow on AffirmationsScreen: switch between Affirmations & Motivational Notes and save a motivational note
-    composeRule.onNodeWithTag("open_affirmations_button").performClick()
+    composeRule.waitUntil(5_000) {
+      composeRule.onAllNodesWithTag("affirmation_header_more_button").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithTag("affirmation_header_more_button").performClick()
+    composeRule.waitForIdle()
+    composeRule.onNodeWithTag("open_affirmations_menu_item").performClick()
     composeRule.waitForIdle()
 
     composeRule.onNodeWithTag("generate_random_affirmation_button").performClick()
     composeRule.waitForIdle()
+    composeRule
+      .onNodeWithTag("affirmations_list")
+      .performScrollToNode(hasTestTag("random_affirmation_card"))
     composeRule.onNodeWithTag("random_affirmation_card").assertIsDisplayed()
     composeRule.onNodeWithTag("inspiration_category_affirmations").assertIsDisplayed()
     composeRule.onNodeWithTag("inspiration_category_motivational").assertIsDisplayed().performClick()
     composeRule.waitForIdle()
 
     composeRule.onNodeWithText("MOTIVATIONAL NOTE").assertIsDisplayed()
+    composeRule
+      .onNodeWithTag("affirmations_list")
+      .performScrollToNode(hasTestTag("save_random_button"))
     composeRule.onNodeWithTag("save_random_button").performClick()
     composeRule.waitForIdle()
 
