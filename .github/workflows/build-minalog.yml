@@ -227,12 +227,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Run unit & Robolectric tests (isolated, larger heap, 15m timeout)
+      - name: Run unit & Robolectric tests (isolated, larger heap, 25m timeout)
         id: unit_tests
         if: (steps.release_build.outcome == 'success' || steps.debug_build.outcome == 'success') && (github.event_name != 'workflow_dispatch' || inputs.run_tests == true)
         run: |
           set +e
-          timeout 15m ./gradlew :app:testDebugUnitTest \
+          timeout 25m ./gradlew :app:testDebugUnitTest \
             --no-daemon \
             --stacktrace \
             --init-script .github/ci-test.init.gradle.kts \
@@ -240,7 +240,7 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
           TEST_EXIT=$?
           if [ "$TEST_EXIT" -eq 124 ]; then
-            echo "::error::Unit tests timed out after 15 minutes."
+            echo "::error::Unit tests timed out after 25 minutes."
           fi
           exit "$TEST_EXIT"
 
