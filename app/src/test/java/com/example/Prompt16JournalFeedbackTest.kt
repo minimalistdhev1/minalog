@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.SemanticsActions
@@ -20,6 +21,7 @@ import com.example.data.repository.RoomJournalRepository
 import com.example.security.KeystoreBackend
 import com.example.security.ProtectedContentSecurityManager
 import com.example.security.BiometricCipherInitResult
+import com.example.ui.journal.AndroidSystemSpellCheckerClient
 import com.example.ui.journal.JournalWritingFeedbackEngine
 import com.example.ui.journal.SystemSpellCheckOutcome
 import com.example.ui.journal.SystemSpellCheckerClient
@@ -49,6 +51,27 @@ import org.robolectric.annotation.Config
 class Prompt16JournalFeedbackTest {
 
   @get:Rule val composeRule = createComposeRule()
+
+  @Test
+  fun `system spell checker gracefully falls back when text services are unavailable`() = runBlocking {
+    val baseContext = ApplicationProvider.getApplicationContext<Context>()
+    val context =
+      object : ContextWrapper(baseContext) {
+        override fun getSystemService(name: String): Any? {
+          if (name == Context.TEXT_SERVICES_MANAGER_SERVICE) {
+            throw IllegalStateException("Text services are unavailable")
+          }
+          return super.getSystemService(name)
+        }
+      }
+    val client = AndroidSystemSpellCheckerClient(context)
+
+    val result = client.checkParagraph("teh", Locale.US)
+
+    assertFalse(result.available)
+    assertTrue(result.issues.isEmpty())
+    client.close()
+  }
 
   @Test
   fun `engine flags misspellings and high-precision grammar without false positives on unfamiliar words`() =
@@ -357,10 +380,7 @@ class Prompt16JournalFeedbackTest {
     runBlocking {
       val context = ApplicationProvider.getApplicationContext<Context>()
       val api29Client =
-        com.example.ui.journal.AndroidSystemSpellCheckerClient(
-          context = context,
-          sdkInt = Build.VERSION_CODES.Q,
-        )
+        AndroidSystemSpellCheckerClient(context = context, sdkInt = Build.VERSION_CODES.Q)
       assertFalse(api29Client.isGrammarFlagSupportedOnApi)
       val engine =
         JournalWritingFeedbackEngine(

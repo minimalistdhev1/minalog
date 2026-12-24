@@ -115,8 +115,14 @@ class AndroidSystemSpellCheckerClient(
 
   private fun ensureSession(locale: Locale): SpellCheckerSession? {
     val tsm =
-      appContext.getSystemService(Context.TEXT_SERVICES_MANAGER_SERVICE) as? TextServicesManager
-        ?: return null
+      runCatching {
+          appContext.getSystemService(Context.TEXT_SERVICES_MANAGER_SERVICE) as? TextServicesManager
+        }
+        .getOrNull()
+    if (tsm == null) {
+      closeSessionLocked()
+      return null
+    }
     val enabled = runCatching { tsm.isSpellCheckerEnabled }.getOrDefault(false)
     if (!enabled) {
       closeSessionLocked()
