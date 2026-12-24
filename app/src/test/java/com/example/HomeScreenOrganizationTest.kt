@@ -244,7 +244,12 @@ class HomeScreenOrganizationTest {
 
     // 6. Switch to Journals tab and toggle Grid view independently
     composeRule.onNodeWithTag("filter_chip_journals").performClick()
-    composeRule.waitForIdle()
+    waitUntilCondition {
+      composeRule
+        .onAllNodesWithText(context.getString(R.string.search_journals_placeholder))
+        .fetchSemanticsNodes()
+        .isNotEmpty()
+    }
     composeRule.onNodeWithTag("home_list_content").performScrollToNode(hasTestTag("home_journal_card_$journalId"))
     composeRule.onNodeWithTag("home_journal_card_$journalId").assertIsDisplayed()
     composeRule.onNodeWithTag("home_list_content").performScrollToNode(hasTestTag("home_view_mode_toggle"))
