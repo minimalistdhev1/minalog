@@ -318,10 +318,10 @@ class PatternLockTrackingAndSetupTest {
       val noteId = createdNoteId
 
       composeRule.waitUntil(5_000) {
-        composeRule.onAllNodesWithTag("home_list_content").fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithTag("home_grid_content").fetchSemanticsNodes().isNotEmpty()
       }
-      composeRule.onNodeWithTag("home_list_content").performScrollToNode(hasTestTag("note_card_$noteId"))
-      composeRule.onNodeWithTag("note_card_$noteId").performClick()
+      composeRule.onNodeWithTag("home_grid_content").performScrollToNode(hasTestTag("home_grid_note_card_$noteId"))
+      composeRule.onNodeWithTag("home_grid_note_card_$noteId").performClick()
       composeRule.waitUntil(5_000) {
         composeRule.onAllNodesWithText("Continuous drag verified.").fetchSemanticsNodes().isNotEmpty() &&
           composeRule.onAllNodesWithTag("editor_more_button").fetchSemanticsNodes().isNotEmpty()
@@ -528,10 +528,10 @@ class PatternLockTrackingAndSetupTest {
       val noteId = createdNoteId
 
       composeRule.waitUntil(5_000) {
-        composeRule.onAllNodesWithTag("home_list_content").fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithTag("home_grid_content").fetchSemanticsNodes().isNotEmpty()
       }
-      composeRule.onNodeWithTag("home_list_content").performScrollToNode(hasTestTag("note_card_$noteId"))
-      composeRule.onNodeWithTag("note_card_$noteId").performClick()
+      composeRule.onNodeWithTag("home_grid_content").performScrollToNode(hasTestTag("home_grid_note_card_$noteId"))
+      composeRule.onNodeWithTag("home_grid_note_card_$noteId").performClick()
 
       // protectNote leaves the note unlocked in session; wait for full note load before opening Manage dialog
       composeRule.waitUntil(10_000) {

@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.NoteEntity
+import com.example.ui.theme.LocalAppFontWeight
 import com.example.ui.util.LocalImageStorageHelper
 
 /**
@@ -126,9 +127,9 @@ fun CollapsibleAffirmationHeader(
     modifier =
       modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(22.dp))
+        .clip(RoundedCornerShape(18.dp))
         .testTag("collapsible_affirmation_header"),
-    shape = RoundedCornerShape(22.dp),
+    shape = RoundedCornerShape(18.dp),
     color = cardBg,
     border =
       if (effectiveCover == null) {
@@ -163,7 +164,12 @@ fun CollapsibleAffirmationHeader(
             .clickable {
               if (affirmation != null) onOpenAffirmation(affirmation) else onOpenAffirmationsScreen()
             }
-            .padding(horizontal = 18.dp, vertical = if (collapsed) 8.dp else 14.dp),
+            .padding(
+              start = 14.dp,
+              end = 6.dp,
+              top = if (collapsed) 2.dp else 4.dp,
+              bottom = if (collapsed) 2.dp else 4.dp,
+            ),
       ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -197,6 +203,12 @@ fun CollapsibleAffirmationHeader(
           enter = expandVertically(),
           exit = shrinkVertically(),
         ) {
+          val quoteWeight = LocalAppFontWeight.current.toComposeFontWeight()
+          val quoteStyle =
+            MaterialTheme.typography.titleLarge.copy(
+              fontWeight = quoteWeight,
+              lineHeight = MaterialTheme.typography.titleLarge.lineHeight * 0.92f,
+            )
           Column(modifier = Modifier.fillMaxWidth()) {
             if (isRainbowPop) {
               Text(
@@ -205,76 +217,80 @@ fun CollapsibleAffirmationHeader(
                     text = displayText,
                     isDarkBackground = isDarkHeaderSurface,
                   ),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 4,
+                style = quoteStyle,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("affirmation_header_quote"),
+                modifier = Modifier.padding(end = 8.dp).testTag("affirmation_header_quote"),
               )
             } else {
               Text(
                 text = displayText,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
+                style = quoteStyle,
                 color = fgColor,
-                maxLines = 4,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("affirmation_header_quote"),
+                modifier = Modifier.padding(end = 8.dp).testTag("affirmation_header_quote"),
               )
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-              text = subtitle,
-              style = MaterialTheme.typography.bodySmall,
-              color = subFgColor,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.testTag("affirmation_header_subtitle"),
-            )
-            Spacer(modifier = Modifier.height(4.dp))
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              IconButton(
-                onClick = { if (affirmation != null) onToggleFavourite(affirmation) },
-                enabled = affirmation != null,
-                modifier = Modifier.testTag("affirmation_header_favourite_button"),
-              ) {
-                Icon(
-                  imageVector =
-                    if (affirmation?.isFavourite == true) Icons.Filled.Favorite
-                    else Icons.Outlined.FavoriteBorder,
-                  contentDescription =
-                    if (affirmation?.isFavourite == true) "Remove affirmation from favourites"
-                    else "Add affirmation to favourites",
-                  tint = fgColor,
-                )
-              }
+              Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = subFgColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                  Modifier.weight(1f)
+                    .padding(end = 4.dp)
+                    .testTag("affirmation_header_subtitle"),
+              )
 
-              IconButton(
-                onClick = onShuffle,
-                modifier = Modifier.testTag("affirmation_header_shuffle_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.Filled.Shuffle,
-                  contentDescription = "Shuffle affirmation",
-                  tint = fgColor,
-                )
-              }
-
-              Box {
+              Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
-                  onClick = { menuExpanded = true },
-                  modifier = Modifier.testTag("affirmation_header_more_button"),
+                  onClick = { if (affirmation != null) onToggleFavourite(affirmation) },
+                  enabled = affirmation != null,
+                  modifier = Modifier.testTag("affirmation_header_favourite_button"),
                 ) {
                   Icon(
-                    imageVector = Icons.Filled.MoreHoriz,
-                    contentDescription = "Affirmation options",
+                    imageVector =
+                      if (affirmation?.isFavourite == true) Icons.Filled.Favorite
+                      else Icons.Outlined.FavoriteBorder,
+                    contentDescription =
+                      if (affirmation?.isFavourite == true) "Remove affirmation from favourites"
+                      else "Add affirmation to favourites",
                     tint = fgColor,
+                    modifier = Modifier.size(20.dp),
                   )
                 }
+
+                IconButton(
+                  onClick = onShuffle,
+                  modifier = Modifier.testTag("affirmation_header_shuffle_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Filled.Shuffle,
+                    contentDescription = "Shuffle affirmation",
+                    tint = fgColor,
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
+
+                Box {
+                  IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.testTag("affirmation_header_more_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Filled.MoreHoriz,
+                      contentDescription = "Affirmation options",
+                      tint = fgColor,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  }
                 DropdownMenu(
                   expanded = menuExpanded,
                   onDismissRequest = { menuExpanded = false },
@@ -329,4 +345,5 @@ fun CollapsibleAffirmationHeader(
       }
     }
   }
+}
 }

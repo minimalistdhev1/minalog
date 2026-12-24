@@ -125,7 +125,7 @@ sealed interface NotesUiState {
     val activeUndoEvent: PendingUndoEvent? = null,
     val items: List<HomeContentItem> = emptyList(),
     val sortOrder: HomeSortOrder = HomeSortOrder.NEWEST_FIRST,
-    val viewMode: JournalLibraryViewMode = JournalLibraryViewMode.LIST,
+    val viewMode: JournalLibraryViewMode = JournalLibraryViewMode.GRID,
     val availableFilters: List<NoteFilter> = NoteFilter.entries,
   ) : NotesUiState
 }
@@ -471,7 +471,7 @@ class NotesViewModel(
   fun toggleCurrentFilterViewMode() {
     val activeFilter = _selectedFilter.value
     val currentMode =
-      (uiState.value as? NotesUiState.Success)?.viewMode ?: JournalLibraryViewMode.LIST
+      (uiState.value as? NotesUiState.Success)?.viewMode ?: JournalLibraryViewMode.GRID
     val nextMode =
       if (currentMode == JournalLibraryViewMode.LIST) JournalLibraryViewMode.GRID
       else JournalLibraryViewMode.LIST

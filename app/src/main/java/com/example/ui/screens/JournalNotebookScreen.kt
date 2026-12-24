@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -125,6 +126,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.preferences.EditorWritingSurfaceConfig
 import com.example.ui.components.CoverContrastHelper
 import com.example.ui.components.CoverContrastPromptDialog
+import com.example.ui.components.CoverRegionLuminance
+import com.example.ui.components.CoverSystemBarsEffect
 import com.example.ui.components.NotebookWritingSurfaceContainer
 import com.example.ui.journal.JournalFeedbackTextField
 import com.example.ui.journal.JournalWritingFeedbackEngine
@@ -217,6 +220,9 @@ fun JournalNotebookScreen(
   savedCustomTextColors: List<Int> = emptyList(),
   onSaveCustomTextColor: (Int) -> Unit = {},
   onRemoveCustomTextColor: (Int) -> Unit = {},
+  leafTypographyPreference: com.example.ui.components.LeafTypographyPreference =
+    com.example.ui.components.LeafTypographyPreference(),
+  onUpdateLeafTypographyPreference: (com.example.ui.components.LeafTypographyPreference) -> Unit = {},
 ) {
   val context = LocalContext.current
   val activity = context as? FragmentActivity
@@ -225,6 +231,8 @@ fun JournalNotebookScreen(
   val snackbarHostState = remember { SnackbarHostState() }
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
+  var sessionLeafStopRejected by remember { mutableStateOf(false) }
+  var restoredLeafStopOffsets by remember { mutableStateOf(setOf<Int>()) }
 
   DisposableEffect(lifecycleOwner) {
     val observer = LifecycleEventObserver { _, event ->
@@ -704,9 +712,9 @@ fun JournalNotebookScreen(
   pendingJournalContrastColor?.let { suggestedColor ->
     CoverContrastPromptDialog(
       recommendedColorArgb = suggestedColor,
-      onAccept = { acceptedColor ->
+      onAccept = {
         pendingJournalContrastColor = null
-        onUpdateTextColor(acceptedColor)
+        showTextColorDialog = true
       },
       onDecline = { pendingJournalContrastColor = null },
     )
@@ -1046,162 +1054,257 @@ fun JournalNotebookScreen(
     )
   }
 
-  Scaffold(
-    modifier = modifier.fillMaxSize().imePadding(),
-    containerColor = Color.Transparent,
-    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-    topBar = {
-      TopAppBar(
-        colors =
-          TopAppBarDefaults.topAppBarColors(
-            containerColor = Color.Transparent,
-            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-          ),
-        navigationIcon = {
-          IconButton(
-            onClick = {
-              onFlushSaveAsync()
-              onNavigateBack()
-            },
-            modifier = Modifier.testTag("journal_notebook_back_button"),
-          ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-              contentDescription = stringResource(R.string.action_back),
-            )
-          }
-        },
-        title = {
-          if (!uiState.isProtected || uiState.isUnlocked) {
-            Column {
-              Text(
-                text = stringResource(R.string.my_journal_header),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-              )
-              Text(
-                text = uiState.journalName,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          } else {
-            Text(
-              text = stringResource(R.string.protected_journal_label),
-              style = MaterialTheme.typography.titleMedium,
-            )
-          }
-        },
-        actions = {
-          if (!uiState.isProtected || uiState.isUnlocked) {
-            if (isEditingActive) {
-              IconButton(
-                onClick = finishEditing,
-                modifier = Modifier.testTag("journal_done_editing_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Check,
-                  contentDescription = "Finish editing",
-                  tint = MaterialTheme.colorScheme.primary,
-                )
-              }
-            }
-            // 3. New audio recording button
-            Box {
-              IconButton(
-                onClick = {
-                  finishEditing()
-                  showAudioMenu = true
-                },
-                modifier = Modifier.testTag("journal_audio_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Mic,
-                  contentDescription = stringResource(R.string.action_record_audio),
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-              DropdownMenu(
-                expanded = showAudioMenu,
-                onDismissRequest = { showAudioMenu = false },
-                modifier = Modifier.testTag("journal_audio_menu"),
-              ) {
-                DropdownMenuItem(
-                  text = { Text(stringResource(R.string.audio_menu_this_page)) },
-                  leadingIcon = { Icon(imageVector = Icons.Rounded.Mic, contentDescription = null) },
-                  onClick = {
-                    showAudioMenu = false
-                    pendingRecordTarget = JournalAudioRecordTarget.CURRENT_PAGE
-                    audioPermissionController.requestAudioPermission()
-                  },
-                  modifier = Modifier.testTag("journal_audio_this_page_option"),
-                )
-                DropdownMenuItem(
-                  text = { Text(stringResource(R.string.audio_menu_new_page)) },
-                  leadingIcon = { Icon(imageVector = Icons.Rounded.Add, contentDescription = null) },
-                  onClick = {
-                    showAudioMenu = false
-                    pendingRecordTarget = JournalAudioRecordTarget.NEW_PAGE
-                    audioPermissionController.requestAudioPermission()
-                  },
-                  modifier = Modifier.testTag("journal_audio_new_page_option"),
-                )
-              }
-            }
-            // 2. Existing privacy lock button (appearance & behaviour unchanged)
+  var journalCoverBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+  LaunchedEffect(uiState.coverImagePath, uiState.isProtected, uiState.isUnlocked) {
+    val path = uiState.coverImagePath
+    journalCoverBitmap =
+      if (path.isNullOrBlank() || (uiState.isProtected && !uiState.isUnlocked)) {
+        null
+      } else {
+        LocalImageStorageHelper.loadImageBitmap(
+          path = path,
+          maxDimPx = LocalImageStorageHelper.PREVIEW_MAX_DIM_PX,
+          context = context.applicationContext,
+        )
+      }
+  }
+
+  var journalCoverRegions by remember(uiState.coverImagePath, uiState.isProtected, uiState.isUnlocked) {
+    mutableStateOf<CoverRegionLuminance?>(null)
+  }
+  LaunchedEffect(uiState.coverImagePath, uiState.isProtected, uiState.isUnlocked) {
+    val path = uiState.coverImagePath
+    journalCoverRegions =
+      if (path.isNullOrBlank() || (uiState.isProtected && !uiState.isUnlocked)) {
+        null
+      } else {
+        CoverContrastHelper.analyzeCoverRegions(
+          context = context.applicationContext,
+          coverPath = path,
+        )
+      }
+  }
+
+  val hasActiveJournalCover = journalCoverBitmap != null
+  val defaultThemeDark = MaterialTheme.colorScheme.surfaceContainerLow.luminance() < 0.45f
+  val isJournalCoverDark = journalCoverRegions?.overallDark ?: defaultThemeDark
+  val isTopJournalCoverDark = journalCoverRegions?.topDark ?: defaultThemeDark
+  val isBottomJournalCoverDark = journalCoverRegions?.bottomDark ?: defaultThemeDark
+
+  CoverSystemBarsEffect(
+    coverActive = hasActiveJournalCover,
+    topDark = isTopJournalCoverDark,
+    bottomDark = isBottomJournalCoverDark,
+  )
+
+  val topBarForegroundColor =
+    if (hasActiveJournalCover) {
+      if (isTopJournalCoverDark) Color(CoverContrastHelper.LIGHT_INK_ARGB)
+      else Color(CoverContrastHelper.DARK_INK_ARGB)
+    } else {
+      MaterialTheme.colorScheme.onSurfaceVariant
+    }
+  val topBarTitleColor =
+    if (hasActiveJournalCover) topBarForegroundColor else MaterialTheme.colorScheme.onSurface
+  val topBarHeaderLabelColor =
+    if (hasActiveJournalCover) topBarForegroundColor.copy(alpha = 0.85f)
+    else MaterialTheme.colorScheme.primary
+  val topBarStarActiveColor =
+    if (hasActiveJournalCover) {
+      if (isTopJournalCoverDark) Color(0xFFFFD54F) else Color(0xFF9A5B00)
+    } else {
+      MaterialTheme.colorScheme.secondary
+    }
+  val bottomBarForegroundColor =
+    if (hasActiveJournalCover) {
+      if (isBottomJournalCoverDark) Color(CoverContrastHelper.LIGHT_INK_ARGB)
+      else Color(CoverContrastHelper.DARK_INK_ARGB)
+    } else {
+      MaterialTheme.colorScheme.onSurface
+    }
+
+  Box(modifier = modifier.fillMaxSize()) {
+    val fullScreenJournalCover = journalCoverBitmap
+    if (fullScreenJournalCover != null) {
+      // Extend cover artwork seamlessly behind status bar, TopAppBar, book page, bottom bar, and nav bar.
+      Image(
+        bitmap = fullScreenJournalCover,
+        contentDescription = "Journal cover background",
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.matchParentSize().testTag("journal_cover_background"),
+      )
+    }
+
+    Scaffold(
+      modifier = Modifier.fillMaxSize().imePadding(),
+      containerColor = Color.Transparent,
+      snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+      topBar = {
+        TopAppBar(
+          modifier = Modifier.testTag("journal_top_app_bar"),
+          colors =
+            TopAppBarDefaults.topAppBarColors(
+              containerColor = Color.Transparent,
+              scrolledContainerColor =
+                if (hasActiveJournalCover) Color.Transparent
+                else MaterialTheme.colorScheme.surfaceContainerLow,
+              navigationIconContentColor = topBarForegroundColor,
+              titleContentColor = topBarTitleColor,
+              actionIconContentColor = topBarForegroundColor,
+            ),
+          navigationIcon = {
             IconButton(
               onClick = {
-                if (!uiState.isLoaded) return@IconButton
-                finishEditing()
-                if (uiState.isProtected) showManageDialog = true else showDisclosureDialog = true
+                onFlushSaveAsync()
+                onNavigateBack()
               },
-              enabled = uiState.isLoaded,
-              modifier = Modifier.testTag("journal_protection_button"),
+              modifier = Modifier.testTag("journal_notebook_back_button"),
             ) {
               Icon(
-                imageVector =
-                  if (uiState.isProtected) Icons.Rounded.Lock else Icons.Outlined.Lock,
-                contentDescription =
-                  if (uiState.isProtected) "Manage journal lock" else "Protect journal",
-                tint =
-                  if (uiState.isProtected) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = stringResource(R.string.action_back),
+                tint = topBarForegroundColor,
               )
             }
-            IconButton(
-              onClick = onToggleFavourite,
-              modifier = Modifier.testTag("journal_favourite_button"),
-            ) {
-              Icon(
-                imageVector =
-                  if (uiState.isFavourite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                contentDescription = stringResource(R.string.action_favourite),
-                tint =
-                  if (uiState.isFavourite) MaterialTheme.colorScheme.secondary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            // 1. Three-dot options menu (Edit, Wallpaper, Page Management)
-            Box {
-              IconButton(
-                onClick = {
-                  finishEditing()
-                  showMoreOptionsMenu = true
-                },
-                modifier = Modifier.testTag("journal_more_options_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.MoreVert,
-                  contentDescription = stringResource(R.string.action_more_options),
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          },
+          title = {
+            if (!uiState.isProtected || uiState.isUnlocked) {
+              Column {
+                Text(
+                  text = stringResource(R.string.my_journal_header),
+                  style = MaterialTheme.typography.labelSmall,
+                  color = topBarHeaderLabelColor,
+                )
+                Text(
+                  text = uiState.journalName,
+                  style = MaterialTheme.typography.titleMedium,
+                  color = topBarTitleColor,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
                 )
               }
-              DropdownMenu(
-                expanded = showMoreOptionsMenu,
-                onDismissRequest = { showMoreOptionsMenu = false },
-                modifier = Modifier.testTag("journal_more_options_menu"),
+            } else {
+              Text(
+                text = stringResource(R.string.protected_journal_label),
+                style = MaterialTheme.typography.titleMedium,
+                color = topBarTitleColor,
+              )
+            }
+          },
+          actions = {
+            if (!uiState.isProtected || uiState.isUnlocked) {
+              if (isEditingActive) {
+                IconButton(
+                  onClick = finishEditing,
+                  modifier = Modifier.testTag("journal_done_editing_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Finish editing",
+                    tint =
+                      if (hasActiveJournalCover) topBarForegroundColor
+                      else MaterialTheme.colorScheme.primary,
+                  )
+                }
+              }
+              // 3. New audio recording button
+              Box {
+                IconButton(
+                  onClick = {
+                    finishEditing()
+                    showAudioMenu = true
+                  },
+                  modifier = Modifier.testTag("journal_audio_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = stringResource(R.string.action_record_audio),
+                    tint = topBarForegroundColor,
+                  )
+                }
+                DropdownMenu(
+                  expanded = showAudioMenu,
+                  onDismissRequest = { showAudioMenu = false },
+                  modifier = Modifier.testTag("journal_audio_menu"),
+                ) {
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.audio_menu_this_page)) },
+                    leadingIcon = { Icon(imageVector = Icons.Rounded.Mic, contentDescription = null) },
+                    onClick = {
+                      showAudioMenu = false
+                      pendingRecordTarget = JournalAudioRecordTarget.CURRENT_PAGE
+                      audioPermissionController.requestAudioPermission()
+                    },
+                    modifier = Modifier.testTag("journal_audio_this_page_option"),
+                  )
+                  DropdownMenuItem(
+                    text = { Text(stringResource(R.string.audio_menu_new_page)) },
+                    leadingIcon = { Icon(imageVector = Icons.Rounded.Add, contentDescription = null) },
+                    onClick = {
+                      showAudioMenu = false
+                      pendingRecordTarget = JournalAudioRecordTarget.NEW_PAGE
+                      audioPermissionController.requestAudioPermission()
+                    },
+                    modifier = Modifier.testTag("journal_audio_new_page_option"),
+                  )
+                }
+              }
+              // 2. Existing privacy lock button
+              IconButton(
+                onClick = {
+                  if (!uiState.isLoaded) return@IconButton
+                  finishEditing()
+                  if (uiState.isProtected) showManageDialog = true else showDisclosureDialog = true
+                },
+                enabled = uiState.isLoaded,
+                modifier = Modifier.testTag("journal_protection_button"),
               ) {
+                Icon(
+                  imageVector =
+                    if (uiState.isProtected) Icons.Rounded.Lock else Icons.Outlined.Lock,
+                  contentDescription =
+                    if (uiState.isProtected) "Manage journal lock" else "Protect journal",
+                  tint =
+                    when {
+                      hasActiveJournalCover -> topBarForegroundColor
+                      uiState.isProtected -> MaterialTheme.colorScheme.primary
+                      else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+              }
+              IconButton(
+                onClick = onToggleFavourite,
+                modifier = Modifier.testTag("journal_favourite_button"),
+              ) {
+                Icon(
+                  imageVector =
+                    if (uiState.isFavourite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                  contentDescription = stringResource(R.string.action_favourite),
+                  tint =
+                    if (uiState.isFavourite) topBarStarActiveColor
+                    else topBarForegroundColor,
+                )
+              }
+              // 1. Three-dot options menu (Edit, Wallpaper, Page Management)
+              Box {
+                IconButton(
+                  onClick = {
+                    finishEditing()
+                    showMoreOptionsMenu = true
+                  },
+                  modifier = Modifier.testTag("journal_more_options_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = stringResource(R.string.action_more_options),
+                    tint = topBarForegroundColor,
+                  )
+                }
+                DropdownMenu(
+                  expanded = showMoreOptionsMenu,
+                  onDismissRequest = { showMoreOptionsMenu = false },
+                  modifier = Modifier.testTag("journal_more_options_menu"),
+                ) {
                 DropdownMenuItem(
                   text = { Text("Edit") },
                   leadingIcon = { Icon(imageVector = Icons.Outlined.Edit, contentDescription = null) },
@@ -1318,9 +1421,12 @@ fun JournalNotebookScreen(
             )
           }
           Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth(),
+            color =
+              if (hasActiveJournalCover) Color.Transparent
+              else MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = if (hasActiveJournalCover) 0.dp else 2.dp,
+            contentColor = bottomBarForegroundColor,
+            modifier = Modifier.fillMaxWidth().testTag("journal_bottom_bar"),
           ) {
             Row(
               modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1339,6 +1445,9 @@ fun JournalNotebookScreen(
                   Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Previous page",
+                    tint =
+                      if (uiState.currentPageIndex > 0) bottomBarForegroundColor
+                      else bottomBarForegroundColor.copy(alpha = 0.38f),
                   )
                 }
                 Text(
@@ -1346,6 +1455,7 @@ fun JournalNotebookScreen(
                     if (uiState.pages.isEmpty()) "0 / 0"
                     else "Page ${uiState.currentPageIndex + 1} of ${uiState.pages.size}",
                   style = MaterialTheme.typography.labelLarge,
+                  color = bottomBarForegroundColor,
                   modifier =
                     Modifier.clickable {
                         finishEditing()
@@ -1365,6 +1475,9 @@ fun JournalNotebookScreen(
                   Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                     contentDescription = "Next page",
+                    tint =
+                      if (uiState.currentPageIndex < uiState.pages.lastIndex) bottomBarForegroundColor
+                      else bottomBarForegroundColor.copy(alpha = 0.38f),
                   )
                 }
               }
@@ -1374,6 +1487,23 @@ fun JournalNotebookScreen(
                   finishEditing()
                   onCreateNewPage()
                 },
+                colors =
+                  if (hasActiveJournalCover) {
+                    ButtonDefaults.outlinedButtonColors(
+                      containerColor =
+                        if (isBottomJournalCoverDark) Color.Black.copy(alpha = 0.24f)
+                        else Color.White.copy(alpha = 0.60f),
+                      contentColor = bottomBarForegroundColor,
+                    )
+                  } else {
+                    ButtonDefaults.outlinedButtonColors()
+                  },
+                border =
+                  if (hasActiveJournalCover) {
+                    BorderStroke(1.dp, bottomBarForegroundColor.copy(alpha = 0.50f))
+                  } else {
+                    null
+                  },
                 modifier = Modifier.testTag("journal_new_page_button"),
               ) {
                 Icon(
@@ -1442,27 +1572,16 @@ fun JournalNotebookScreen(
       modifier = Modifier.fillMaxSize().padding(innerPadding).padding(horizontal = 16.dp, vertical = 8.dp),
       contentAlignment = Alignment.TopCenter,
     ) {
-      var isJournalCoverDark by remember(uiState.coverImagePath) { mutableStateOf<Boolean?>(null) }
-      LaunchedEffect(uiState.coverImagePath) {
-        val path = uiState.coverImagePath
-        isJournalCoverDark =
-          if (path.isNullOrBlank()) null
-          else {
-            CoverContrastHelper.analyzeCoverPath(
-              context = context.applicationContext,
-              coverPath = path,
-              currentTextColorArgb = CoverContrastHelper.DARK_INK_ARGB,
-            )?.isDarkBackground
-          }
-      }
-      val isDarkJournalSurface =
-        isJournalCoverDark ?: (MaterialTheme.colorScheme.surfaceContainerLow.luminance() < 0.45f)
+      val isDarkJournalSurface = isJournalCoverDark
       val isRainbowJournalText = com.example.ui.components.isRainbowPopColor(textColorArgb)
       val effectiveJournalTextColor =
         when {
           isRainbowJournalText ->
             Color(com.example.ui.components.TextColorPaletteCatalog.fallbackInkForRainbow(isDarkJournalSurface))
           textColorArgb != null -> Color(textColorArgb)
+          hasActiveJournalCover ->
+            if (isJournalCoverDark) Color(CoverContrastHelper.LIGHT_INK_ARGB)
+            else Color(CoverContrastHelper.DARK_INK_ARGB)
           else -> MaterialTheme.colorScheme.onSurface
         }
       val journalTitleVisualTransformation =
@@ -1475,27 +1594,18 @@ fun JournalNotebookScreen(
             androidx.compose.ui.text.input.VisualTransformation.None
           }
         }
-      var journalCoverBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-      LaunchedEffect(uiState.coverImagePath, uiState.isProtected, uiState.isUnlocked) {
-        val path = uiState.coverImagePath
-        journalCoverBitmap =
-          if (path.isNullOrBlank() || (uiState.isProtected && !uiState.isUnlocked)) {
-            null
-          } else {
-            LocalImageStorageHelper.loadImageBitmap(
-              path = path,
-              maxDimPx = LocalImageStorageHelper.PREVIEW_MAX_DIM_PX,
-              context = context.applicationContext,
-            )
-          }
-      }
 
-      // Soft-copy rectangular book surface with saved spine accent colour
+      // Soft-copy rectangular book surface with saved spine accent colour; transparent over active cover
       Surface(
         shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 18.dp, bottomEnd = 18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 2.dp,
+        color = if (hasActiveJournalCover) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow,
+        border =
+          BorderStroke(
+            1.dp,
+            if (hasActiveJournalCover) topBarForegroundColor.copy(alpha = 0.24f)
+            else MaterialTheme.colorScheme.outlineVariant,
+          ),
+        tonalElevation = if (hasActiveJournalCover) 0.dp else 2.dp,
         modifier = Modifier.fillMaxSize().widthIn(max = 680.dp).testTag("journal_book_surface"),
       ) {
         Row(modifier = Modifier.fillMaxSize()) {
@@ -1512,24 +1622,13 @@ fun JournalNotebookScreen(
             config = writingSurfaceConfig,
             modifier = Modifier.weight(1f).fillMaxHeight(),
           ) {
-            val jcBmp = journalCoverBitmap
-            if (jcBmp != null) {
-              // Preserve original cover artwork directly with NO unwanted whitish overlay
-              Image(
-                bitmap = jcBmp,
-                contentDescription = "Journal cover background",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize().testTag("journal_cover_background"),
-              )
-            }
-
             Column(
               modifier =
                 Modifier.fillMaxSize()
                   .verticalScroll(rememberScrollState())
                   .padding(
-                    horizontal = 20.dp,
-                    vertical = if (writingSurfaceConfig.bindingEnabled) 36.dp else 16.dp,
+                    horizontal = if (writingSurfaceConfig.bindingEnabled) 8.dp else 20.dp,
+                    vertical = if (writingSurfaceConfig.bindingEnabled) 8.dp else 16.dp,
                   )
             ) {
             if (currentPage != null) {
@@ -1541,7 +1640,9 @@ fun JournalNotebookScreen(
                 Text(
                   text = "PAGE ${currentPage.pageNumber}",
                   style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.primary,
+                  color =
+                    if (hasActiveJournalCover) effectiveJournalTextColor.copy(alpha = 0.85f)
+                    else MaterialTheme.colorScheme.primary,
                 )
                 val saveLabel =
                   when (uiState.saveStatus) {
@@ -1554,7 +1655,9 @@ fun JournalNotebookScreen(
                   Text(
                     text = saveLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color =
+                      if (hasActiveJournalCover) effectiveJournalTextColor.copy(alpha = 0.78f)
+                      else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("journal_save_status"),
                   )
                 }
@@ -1637,6 +1740,15 @@ fun JournalNotebookScreen(
                 onFocusChanged = { focused -> isContentFocused = focused },
                 visualTransformation = listVisualTransformation,
                 writingSurfaceConfig = writingSurfaceConfig,
+                enableLowercaseILeaf = true,
+                enableParagraphLeafStop =
+                  !sessionLeafStopRejected && leafTypographyPreference.isParagraphLeafAllowed(),
+                suppressedLeafStopOffsets = restoredLeafStopOffsets,
+                onLeafFullStopRestored = { offset ->
+                  restoredLeafStopOffsets = restoredLeafStopOffsets + offset
+                  sessionLeafStopRejected = true
+                  onUpdateLeafTypographyPreference(leafTypographyPreference.onReject())
+                },
                 textStyle =
                   baseJournalStyle.copy(
                     color = effectiveJournalTextColor,
@@ -1683,7 +1795,9 @@ fun JournalNotebookScreen(
               Text(
                 text = "Created $createdText • Edited $editedText",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color =
+                  if (hasActiveJournalCover) effectiveJournalTextColor.copy(alpha = 0.78f)
+                  else MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
           }
@@ -1691,5 +1805,6 @@ fun JournalNotebookScreen(
         }
       }
     }
+  }
   }
 }

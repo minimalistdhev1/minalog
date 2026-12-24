@@ -46,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -350,22 +351,11 @@ fun NoteCard(
             modifier =
               Modifier.padding(end = 12.dp).testTag("note_list_protected_overlay_${note.id}"),
           ) {
-            Surface(
-              shape = RoundedCornerShape(6.dp),
-              color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-              border =
-                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-            ) {
-              Text(
-                text = "PROTECTED",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier =
-                  Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    .testTag("note_protected_label_${note.id}"),
-              )
-            }
+            FrostedCardLabel(
+              text = "PROTECTED",
+              isDarkBackground = MaterialTheme.colorScheme.surfaceContainerLow.luminance() < 0.45f,
+              labelModifier = Modifier.testTag("note_protected_label_${note.id}"),
+            )
             Text(
               text = if (hasWallpaper) "Tap to unlock note & wallpaper" else "Tap to unlock",
               style = MaterialTheme.typography.bodySmall,
@@ -398,41 +388,20 @@ fun NoteCard(
             modifier = Modifier.testTag("note_card_date_${note.id}"),
           )
 
-          Surface(
-            shape = MaterialTheme.shapes.small,
-            color =
-              if (!isLockedPreview && note.isDailyAffirmation)
-                MaterialTheme.colorScheme.primaryContainer
-              else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.9f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Icon(
-                imageVector =
-                  if (!isLockedPreview && note.isDailyAffirmation) Icons.Rounded.Spa
-                  else Icons.Outlined.Description,
-                contentDescription = null,
-                modifier = Modifier.size(12.dp),
-                tint =
-                  if (!isLockedPreview && note.isDailyAffirmation)
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              Spacer(modifier = Modifier.width(4.dp))
-              Text(
-                text =
-                  if (!isLockedPreview && note.isDailyAffirmation) "Affirmation" else "Note",
-                style = MaterialTheme.typography.labelSmall,
-                color =
-                  if (!isLockedPreview && note.isDailyAffirmation)
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
+          FrostedCardLabel(
+            text = if (!isLockedPreview && note.isDailyAffirmation) "Affirmation" else "Note",
+            isDarkBackground =
+              if (hasWallpaper) {
+                wallpaperAvgArgb?.let {
+                  LocalImageStorageHelper.relativeLuminanceOfArgb(it) < 0.45f
+                } ?: true
+              } else {
+                MaterialTheme.colorScheme.surfaceContainerLow.luminance() < 0.45f
+              },
+            icon =
+              if (!isLockedPreview && note.isDailyAffirmation) Icons.Rounded.Spa
+              else Icons.Outlined.Description,
+          )
         }
         }
       }

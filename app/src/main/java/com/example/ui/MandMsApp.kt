@@ -165,6 +165,7 @@ fun MandMsApp(
   val journalLibraryUiState by journalLibraryViewModel.uiState.collectAsStateWithLifecycle()
   val themeMode by settingsViewModel.themeMode.collectAsStateWithLifecycle()
   val appFontFamily by settingsViewModel.appFontFamily.collectAsStateWithLifecycle()
+  val appFontWeight by settingsViewModel.appFontWeight.collectAsStateWithLifecycle()
   val appAccentPreset by settingsViewModel.appAccentPreset.collectAsStateWithLifecycle()
   val appAccentCustomColorArgb by
     settingsViewModel.appAccentCustomColorArgb.collectAsStateWithLifecycle()
@@ -197,6 +198,10 @@ fun MandMsApp(
   val savedCustomTextColors by
     container.preferencesRepository.savedCustomTextColors.collectAsStateWithLifecycle(
       initialValue = emptyList()
+    )
+  val leafTypographyPreference by
+    container.preferencesRepository.leafTypographyPreference.collectAsStateWithLifecycle(
+      initialValue = com.example.ui.components.LeafTypographyPreference()
     )
   val trashedNotes by
     container.noteRepository.observeTrashedNotes().collectAsStateWithLifecycle(
@@ -702,6 +707,10 @@ fun MandMsApp(
             onRemoveCustomTextColor = { argb ->
               scope.launch { container.preferencesRepository.removeSavedCustomTextColor(argb) }
             },
+            leafTypographyPreference = leafTypographyPreference,
+            onUpdateLeafTypographyPreference = { updated ->
+              scope.launch { container.preferencesRepository.setLeafTypographyPreference(updated) }
+            },
           )
         }
 
@@ -709,6 +718,7 @@ fun MandMsApp(
           SettingsScreen(
             themeMode = themeMode,
             appFontFamily = appFontFamily,
+            appFontWeight = appFontWeight,
             appAccentPreset = appAccentPreset,
             appAccentCustomColorArgb = appAccentCustomColorArgb,
             randomizeThemeOnLaunch = randomizeThemeOnLaunch,
@@ -729,6 +739,7 @@ fun MandMsApp(
             protectedOverviews = protectedOverviews,
             onThemeModeSelected = settingsViewModel::setThemeMode,
             onAppFontFamilySelected = settingsViewModel::setAppFontFamily,
+            onAppFontWeightSelected = settingsViewModel::setAppFontWeight,
             onAppAccentPresetSelected = settingsViewModel::setAppAccentPreset,
             onCustomAccentColorChanged = settingsViewModel::setCustomAccentColor,
             onRandomizeTheme = settingsViewModel::randomizeTheme,
@@ -1016,6 +1027,10 @@ fun MandMsApp(
             },
             onRemoveCustomTextColor = { argb ->
               scope.launch { container.preferencesRepository.removeSavedCustomTextColor(argb) }
+            },
+            leafTypographyPreference = leafTypographyPreference,
+            onUpdateLeafTypographyPreference = { updated ->
+              scope.launch { container.preferencesRepository.setLeafTypographyPreference(updated) }
             },
           )
         }

@@ -124,6 +124,8 @@ import javax.crypto.Cipher
 import com.example.data.preferences.EditorWritingSurfaceConfig
 import com.example.ui.components.CoverContrastHelper
 import com.example.ui.components.CoverContrastPromptDialog
+import com.example.ui.components.CoverRegionLuminance
+import com.example.ui.components.CoverSystemBarsEffect
 import com.example.ui.components.NotebookWritingSurfaceContainer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.sp
@@ -198,6 +200,9 @@ fun NoteEditorScreen(
   savedCustomTextColors: List<Int> = emptyList(),
   onSaveCustomTextColor: (Int) -> Unit = {},
   onRemoveCustomTextColor: (Int) -> Unit = {},
+  leafTypographyPreference: com.example.ui.components.LeafTypographyPreference =
+    com.example.ui.components.LeafTypographyPreference(),
+  onUpdateLeafTypographyPreference: (com.example.ui.components.LeafTypographyPreference) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -216,6 +221,8 @@ fun NoteEditorScreen(
   var showWallpaperDialog by remember { mutableStateOf(false) }
   var showTextColorDialog by remember { mutableStateOf(false) }
   var pendingContrastColorArgb by remember { mutableStateOf<Int?>(null) }
+  var sessionLeafStopRejected by remember { mutableStateOf(false) }
+  var restoredLeafStopOffsets by remember { mutableStateOf(setOf<Int>()) }
   val snackbarHostState = remember { SnackbarHostState() }
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
@@ -885,9 +892,9 @@ fun NoteEditorScreen(
   pendingContrastColorArgb?.let { suggestedColor ->
     CoverContrastPromptDialog(
       recommendedColorArgb = suggestedColor,
-      onAccept = { acceptedColor ->
+      onAccept = {
         pendingContrastColorArgb = null
-        onUpdateTextColor(acceptedColor)
+        showTextColorDialog = true
       },
       onDecline = { pendingContrastColorArgb = null },
     )
@@ -897,135 +904,226 @@ fun NoteEditorScreen(
     (!uiState.isProtected || uiState.isUnlocked) &&
       (uiState.title.isNotBlank() || uiState.content.isNotBlank())
 
-  Scaffold(
-    modifier = modifier.fillMaxSize().imePadding(),
-    containerColor = Color.Transparent,
-    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-    topBar = {
-      TopAppBar(
-        colors =
-          TopAppBarDefaults.topAppBarColors(
-            containerColor = Color.Transparent,
-            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-          ),
-        navigationIcon = {
-          IconButton(
-            onClick = {
-              onFlushSaveAsync()
-              onNavigateBack()
-            },
-            modifier = Modifier.testTag("editor_back_button"),
-          ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-              contentDescription = stringResource(R.string.action_back),
-            )
-          }
-        },
-        title = {
-          val statusLabel =
-            when {
-              uiState.isProtected && !uiState.isUnlocked -> "Locked"
-              uiState.saveStatus == SaveStatus.SAVING -> stringResource(R.string.status_saving)
-              uiState.saveStatus == SaveStatus.SAVED -> stringResource(R.string.status_saved)
-              uiState.saveStatus == SaveStatus.ERROR -> "Save failed"
-              else -> ""
-            }
-          if (statusLabel.isNotEmpty()) {
-            Surface(
-              shape = MaterialTheme.shapes.small,
-              color = MaterialTheme.colorScheme.surfaceContainerLow,
-              modifier = Modifier.testTag("editor_save_status"),
-            ) {
-              Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-              )
-            }
-          }
-        },
-        actions = {
-          if (isEditingActive && (!uiState.isProtected || uiState.isUnlocked)) {
-            IconButton(
-              onClick = finishEditing,
-              modifier = Modifier.testTag("editor_done_editing_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Check,
-                contentDescription = "Finish editing",
-                tint = MaterialTheme.colorScheme.primary,
-              )
-            }
-          }
-          if (!uiState.isProtected || uiState.isUnlocked) {
-            // Visible Share action directly in the top toolbar
+  var editorWallpaperBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+  LaunchedEffect(uiState.wallpaperPath, uiState.isProtected, uiState.isUnlocked) {
+    val path = uiState.wallpaperPath
+    editorWallpaperBitmap =
+      if (path.isNullOrBlank() || (uiState.isProtected && !uiState.isUnlocked)) {
+        null
+      } else {
+        LocalImageStorageHelper.loadImageBitmap(
+          path = path,
+          maxDimPx = LocalImageStorageHelper.PREVIEW_MAX_DIM_PX,
+          context = context.applicationContext,
+        )
+      }
+  }
+
+  var coverRegions by remember(uiState.wallpaperPath, uiState.isProtected, uiState.isUnlocked) {
+    mutableStateOf<CoverRegionLuminance?>(null)
+  }
+  LaunchedEffect(uiState.wallpaperPath, uiState.isProtected, uiState.isUnlocked) {
+    val path = uiState.wallpaperPath
+    coverRegions =
+      if (path.isNullOrBlank() || (uiState.isProtected && !uiState.isUnlocked)) {
+        null
+      } else {
+        CoverContrastHelper.analyzeCoverRegions(
+          context = context.applicationContext,
+          coverPath = path,
+        )
+      }
+  }
+
+  val hasActiveCover = editorWallpaperBitmap != null
+  val defaultThemeDark = MaterialTheme.colorScheme.background.luminance() < 0.45f
+  val isCoverDark = coverRegions?.overallDark ?: defaultThemeDark
+  val isTopCoverDark = coverRegions?.topDark ?: defaultThemeDark
+  val isBottomCoverDark = coverRegions?.bottomDark ?: defaultThemeDark
+
+  CoverSystemBarsEffect(
+    coverActive = hasActiveCover,
+    topDark = isTopCoverDark,
+    bottomDark = isBottomCoverDark,
+  )
+
+  val topBarForegroundColor =
+    if (hasActiveCover) {
+      if (isTopCoverDark) Color(CoverContrastHelper.LIGHT_INK_ARGB)
+      else Color(CoverContrastHelper.DARK_INK_ARGB)
+    } else {
+      MaterialTheme.colorScheme.onSurfaceVariant
+    }
+  val topBarStarActiveColor =
+    if (hasActiveCover) {
+      if (isTopCoverDark) Color(0xFFFFD54F) else Color(0xFF9A5B00)
+    } else {
+      MaterialTheme.colorScheme.secondary
+    }
+  val bottomMetaColor =
+    if (hasActiveCover) {
+      if (isBottomCoverDark) Color(CoverContrastHelper.LIGHT_INK_ARGB).copy(alpha = 0.80f)
+      else Color(CoverContrastHelper.DARK_INK_ARGB).copy(alpha = 0.80f)
+    } else {
+      MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+  Box(modifier = modifier.fillMaxSize()) {
+    val fullScreenWallpaper = editorWallpaperBitmap
+    if (fullScreenWallpaper != null) {
+      // Extend cover artwork edge-to-edge behind status bar, TopAppBar, writing area, and bottom bars
+      // with zero distortion and zero unwanted opaque/whitish strips.
+      Image(
+        bitmap = fullScreenWallpaper,
+        contentDescription = "Note wallpaper",
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.matchParentSize().testTag("editor_wallpaper_background"),
+      )
+    }
+
+    Scaffold(
+      modifier = Modifier.fillMaxSize().imePadding(),
+      containerColor = Color.Transparent,
+      snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+      topBar = {
+        TopAppBar(
+          modifier = Modifier.testTag("editor_top_app_bar"),
+          colors =
+            TopAppBarDefaults.topAppBarColors(
+              containerColor = Color.Transparent,
+              scrolledContainerColor =
+                if (hasActiveCover) Color.Transparent
+                else MaterialTheme.colorScheme.surfaceContainerLow,
+              navigationIconContentColor = topBarForegroundColor,
+              titleContentColor = topBarForegroundColor,
+              actionIconContentColor = topBarForegroundColor,
+            ),
+          navigationIcon = {
             IconButton(
               onClick = {
-                when (NoteShareHelper.shareNote(context, uiState.title, uiState.content)) {
-                  ShareResult.Success -> Unit
-                  ShareResult.EmptyNote -> {
-                    scope.launch {
-                      snackbarHostState.showSnackbar("Write a title or note before sharing.")
-                    }
-                  }
-                  ShareResult.NoShareAppAvailable -> {
-                    scope.launch {
-                      snackbarHostState.showSnackbar("No compatible sharing app is available.")
-                    }
-                  }
-                }
+                onFlushSaveAsync()
+                onNavigateBack()
               },
-              modifier = Modifier.testTag("editor_share_button"),
+              modifier = Modifier.testTag("editor_back_button"),
             ) {
               Icon(
-                imageVector = Icons.Outlined.Share,
-                contentDescription = "Share note",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = stringResource(R.string.action_back),
+                tint = topBarForegroundColor,
               )
             }
-            if (!uiState.isDailyAffirmation) {
-              IconButton(
-                onClick = { audioPermissionController.requestAudioPermission() },
-                modifier = Modifier.testTag("editor_audio_button"),
+          },
+          title = {
+            val statusLabel =
+              when {
+                uiState.isProtected && !uiState.isUnlocked -> "Locked"
+                uiState.saveStatus == SaveStatus.SAVING -> stringResource(R.string.status_saving)
+                uiState.saveStatus == SaveStatus.SAVED -> stringResource(R.string.status_saved)
+                uiState.saveStatus == SaveStatus.ERROR -> "Save failed"
+                else -> ""
+              }
+            if (statusLabel.isNotEmpty()) {
+              Surface(
+                shape = MaterialTheme.shapes.small,
+                color =
+                  if (hasActiveCover) {
+                    if (isTopCoverDark) Color.Black.copy(alpha = 0.28f)
+                    else Color.White.copy(alpha = 0.72f)
+                  } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                  },
+                modifier = Modifier.testTag("editor_save_status"),
               ) {
-                Icon(
-                  imageVector = Icons.Rounded.Mic,
-                  contentDescription = stringResource(R.string.action_record_audio),
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                Text(
+                  text = statusLabel,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = topBarForegroundColor,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
               }
             }
-            IconButton(
-              onClick = onToggleFavourite,
-              modifier = Modifier.testTag("editor_favourite_button"),
-            ) {
-              Icon(
-                imageVector =
-                  if (uiState.isFavourite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                contentDescription = stringResource(R.string.action_favourite),
-                tint =
-                  if (uiState.isFavourite) MaterialTheme.colorScheme.secondary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            Box {
+          },
+          actions = {
+            if (isEditingActive && (!uiState.isProtected || uiState.isUnlocked)) {
               IconButton(
-                onClick = { showEditorMoreMenu = true },
-                modifier = Modifier.testTag("editor_more_button"),
+                onClick = finishEditing,
+                modifier = Modifier.testTag("editor_done_editing_button"),
               ) {
                 Icon(
-                  imageVector = Icons.Rounded.MoreVert,
-                  contentDescription = stringResource(R.string.action_more_options),
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                  imageVector = Icons.Rounded.Check,
+                  contentDescription = "Finish editing",
+                  tint =
+                    if (hasActiveCover) topBarForegroundColor else MaterialTheme.colorScheme.primary,
                 )
               }
-              DropdownMenu(
-                expanded = showEditorMoreMenu,
-                onDismissRequest = { showEditorMoreMenu = false },
-                modifier = Modifier.testTag("editor_more_menu"),
+            }
+            if (!uiState.isProtected || uiState.isUnlocked) {
+              // Visible Share action directly in the top toolbar
+              IconButton(
+                onClick = {
+                  when (NoteShareHelper.shareNote(context, uiState.title, uiState.content)) {
+                    ShareResult.Success -> Unit
+                    ShareResult.EmptyNote -> {
+                      scope.launch {
+                        snackbarHostState.showSnackbar("Write a title or note before sharing.")
+                      }
+                    }
+                    ShareResult.NoShareAppAvailable -> {
+                      scope.launch {
+                        snackbarHostState.showSnackbar("No compatible sharing app is available.")
+                      }
+                    }
+                  }
+                },
+                modifier = Modifier.testTag("editor_share_button"),
               ) {
+                Icon(
+                  imageVector = Icons.Outlined.Share,
+                  contentDescription = "Share note",
+                  tint = topBarForegroundColor,
+                )
+              }
+              if (!uiState.isDailyAffirmation) {
+                IconButton(
+                  onClick = { audioPermissionController.requestAudioPermission() },
+                  modifier = Modifier.testTag("editor_audio_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = stringResource(R.string.action_record_audio),
+                    tint = topBarForegroundColor,
+                  )
+                }
+              }
+              IconButton(
+                onClick = onToggleFavourite,
+                modifier = Modifier.testTag("editor_favourite_button"),
+              ) {
+                Icon(
+                  imageVector =
+                    if (uiState.isFavourite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                  contentDescription = stringResource(R.string.action_favourite),
+                  tint =
+                    if (uiState.isFavourite) topBarStarActiveColor
+                    else topBarForegroundColor,
+                )
+              }
+              Box {
+                IconButton(
+                  onClick = { showEditorMoreMenu = true },
+                  modifier = Modifier.testTag("editor_more_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = stringResource(R.string.action_more_options),
+                    tint = topBarForegroundColor,
+                  )
+                }
+                DropdownMenu(
+                  expanded = showEditorMoreMenu,
+                  onDismissRequest = { showEditorMoreMenu = false },
+                  modifier = Modifier.testTag("editor_more_menu"),
+                ) {
                 DropdownMenuItem(
                   text = { Text("Share") },
                   enabled = canShare || uiState.title.isBlank(),
@@ -1234,42 +1332,16 @@ fun NoteEditorScreen(
       return@Scaffold
     }
 
-    var editorWallpaperBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(uiState.wallpaperPath, uiState.isProtected, uiState.isUnlocked) {
-      val path = uiState.wallpaperPath
-      editorWallpaperBitmap =
-        if (path.isNullOrBlank() || (uiState.isProtected && !uiState.isUnlocked)) {
-          null
-        } else {
-          LocalImageStorageHelper.loadImageBitmap(
-            path = path,
-            maxDimPx = LocalImageStorageHelper.PREVIEW_MAX_DIM_PX,
-            context = context.applicationContext,
-          )
-        }
-    }
-
-    var isCoverDark by remember(uiState.wallpaperPath) { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(uiState.wallpaperPath) {
-      val path = uiState.wallpaperPath
-      isCoverDark =
-        if (path.isNullOrBlank()) null
-        else {
-          CoverContrastHelper.analyzeCoverPath(
-            context = context.applicationContext,
-            coverPath = path,
-            currentTextColorArgb = CoverContrastHelper.DARK_INK_ARGB,
-          )?.isDarkBackground
-        }
-    }
-    val isDarkSurfaceForRainbow =
-      isCoverDark ?: (MaterialTheme.colorScheme.background.luminance() < 0.45f)
+    val isDarkSurfaceForRainbow = isCoverDark
     val isRainbowPopActive = com.example.ui.components.isRainbowPopColor(uiState.textColorArgb)
     val effectiveWritingTextColor =
       when {
         isRainbowPopActive ->
           Color(com.example.ui.components.TextColorPaletteCatalog.fallbackInkForRainbow(isDarkSurfaceForRainbow))
         uiState.textColorArgb != null -> Color(uiState.textColorArgb)
+        hasActiveCover ->
+          if (isCoverDark) Color(CoverContrastHelper.LIGHT_INK_ARGB)
+          else Color(CoverContrastHelper.DARK_INK_ARGB)
         else -> MaterialTheme.colorScheme.onBackground
       }
     val titleVisualTransformation =
@@ -1289,17 +1361,6 @@ fun NoteEditorScreen(
       config = activeSurfaceConfig,
       modifier = Modifier.fillMaxSize().padding(innerPadding),
     ) {
-      val wpBitmap = editorWallpaperBitmap
-      if (wpBitmap != null) {
-        // Render original cover artwork directly with NO unwanted whitish/translucent overlay!
-        Image(
-          bitmap = wpBitmap,
-          contentDescription = "Note wallpaper",
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize().testTag("editor_wallpaper_background"),
-        )
-      }
-
       Column(
         modifier =
           Modifier.fillMaxSize()
@@ -1307,8 +1368,8 @@ fun NoteEditorScreen(
             .align(Alignment.TopCenter)
             .verticalScroll(rememberScrollState())
             .padding(
-              horizontal = 24.dp,
-              vertical = if (activeSurfaceConfig.bindingEnabled) 38.dp else 12.dp,
+              horizontal = if (activeSurfaceConfig.bindingEnabled) 8.dp else 24.dp,
+              vertical = if (activeSurfaceConfig.bindingEnabled) 8.dp else 12.dp,
             )
       ) {
         if (uiState.isDailyAffirmation) {
@@ -1418,6 +1479,15 @@ fun NoteEditorScreen(
           onFocusChanged = { focused -> isContentFocused = focused },
           visualTransformation = listVisualTransformation,
           writingSurfaceConfig = activeSurfaceConfig,
+          enableLowercaseILeaf = true,
+          enableParagraphLeafStop =
+            !sessionLeafStopRejected && leafTypographyPreference.isParagraphLeafAllowed(),
+          suppressedLeafStopOffsets = restoredLeafStopOffsets,
+          onLeafFullStopRestored = { offset ->
+            restoredLeafStopOffsets = restoredLeafStopOffsets + offset
+            sessionLeafStopRejected = true
+            onUpdateLeafTypographyPreference(leafTypographyPreference.onReject())
+          },
           textStyle =
             baseBodyStyle.copy(
               color = effectiveWritingTextColor,
@@ -1466,11 +1536,12 @@ fun NoteEditorScreen(
             Text(
               text = "Last edited $modifiedText",
               style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              color = bottomMetaColor,
             )
           }
         }
       }
     }
+  }
   }
 }

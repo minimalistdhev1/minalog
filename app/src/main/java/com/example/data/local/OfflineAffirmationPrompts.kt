@@ -9,54 +9,11 @@ enum class InspirationCategory(val label: String, val badgeLabel: String) {
 
 object OfflineAffirmationPrompts {
 
-  val affirmations: List<String> =
-    listOf(
-      "I move through today at a calm, deliberate pace.",
-      "I give myself permission to pause, breathe, and begin again.",
-      "Quiet consistency carries me further than rushed perfection.",
-      "I trust my own judgement and listen to my intuition.",
-      "Today I notice small moments of stillness and warmth.",
-      "I release what I cannot control and tend to what is in my hands.",
-      "My thoughts deserve space, patience, and honest reflection.",
-      "I am allowed to grow gently without comparing my path to anyone else's.",
-      "Every small step forward is meaningful progress.",
-      "I speak to myself today with the kindness I offer a close friend.",
-      "Clarity arrives when I slow down long enough to listen.",
-      "I have everything I need within me to meet this day well.",
-      "Rest is part of my rhythm, not something I have to earn.",
-      "I honour my boundaries and protect my quiet energy.",
-      "Even an ordinary day holds room for gratitude and wonder.",
-      "I welcome challenges as teachers rather than obstacles.",
-      "I let go of yesterday's weight and greet this hour fresh.",
-      "My focus belongs to the present moment right in front of me.",
-      "I am steady enough to handle uncertainty without losing my centre.",
-      "My worth is not measured by how fast I check off a list.",
-      "I breathe out tension and make room for curiosity.",
-      "I deserve patience while I learn things I have never done before.",
-      "Quiet confidence grows every time I keep a small promise to myself.",
-      "I choose gentleness over harshness when plans shift.",
-      "My voice and my perspective matter in the rooms I walk into.",
-      "I can hold both ambition for tomorrow and peace with today.",
-      "I am learning to notice what nourishes my mind and keep it close.",
-      "Peace begins with the next honest breath I take.",
-      "I allow unfinished things to wait while I care for what matters most.",
-      "I am resilient, adaptable, and wiser than I was a year ago.",
-      "My pace is allowed to match the season of life I am in.",
-      "I meet mistakes with honesty instead of shame.",
-      "There is strength in asking for clarity and taking time to think.",
-      "I carry calm into conversations even when emotions run high.",
-      "Every morning offers a clean page I get to write in my own way.",
-      "I let joy arrive in simple, unspectacular moments today.",
-      "I trust the quiet work happening beneath the surface.",
-      "My curiosity is stronger than my hesitation.",
-      "I am grounded in who I am, regardless of passing noise.",
-      "I celebrate how far I have come, even on days that feel slow.",
-      "I give my mind permission to soften and let go of unnecessary worry.",
-      "I am capable of turning careful attention into lasting care.",
-      "Today I choose presence over pressure.",
-      "I welcome growth at the speed of genuine understanding.",
-      "My presence brings steadiness to the work I touch today.",
-    )
+  val affirmations: List<String>
+    get() = BuiltInAffirmationsCatalog.activeEntries.map { it.text }
+
+  val entries: List<BuiltInAffirmation>
+    get() = BuiltInAffirmationsCatalog.activeEntries
 
   val motivationalNotes: List<String> =
     listOf(

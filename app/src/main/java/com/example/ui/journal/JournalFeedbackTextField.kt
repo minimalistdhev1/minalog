@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.editableText
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -33,7 +34,10 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.EditorWritingSurfaceConfig
+import com.example.ui.components.LeafTypographyRules
+import com.example.ui.components.LeafTypographyVisualTransformation
 import com.example.ui.components.drawAlignedRuledPaperGuidelines
+import com.example.ui.components.drawLeafTypographyDecorations
 import com.example.ui.components.exerciseBookTextStartPadding
 
 val WritingFeedbackSpansSemanticsKey =
@@ -52,6 +56,10 @@ fun JournalFeedbackTextField(
   modifier: Modifier = Modifier,
   visualTransformation: VisualTransformation = VisualTransformation.None,
   writingSurfaceConfig: EditorWritingSurfaceConfig? = null,
+  enableLowercaseILeaf: Boolean = true,
+  enableParagraphLeafStop: Boolean = false,
+  suppressedLeafStopOffsets: Set<Int> = emptySet(),
+  onLeafFullStopRestored: (Int) -> Unit = {},
   placeholder: @Composable () -> Unit = {},
 ) {
   var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -59,14 +67,33 @@ fun JournalFeedbackTextField(
   val currentVisibleState = rememberUpdatedState(isFeedbackVisible)
   val currentSpansState = rememberUpdatedState(visibleSpans)
   val currentRawTextState = rememberUpdatedState(value.text)
-  val transformed = remember(value.text, visualTransformation) {
-    visualTransformation.filter(AnnotatedString(value.text))
+  val effectiveVisualTransformation =
+    remember(
+      visualTransformation,
+      enableLowercaseILeaf,
+      enableParagraphLeafStop,
+      suppressedLeafStopOffsets,
+    ) {
+      if (enableLowercaseILeaf || enableParagraphLeafStop) {
+        LeafTypographyVisualTransformation(
+          enableLowercaseILeaf = enableLowercaseILeaf,
+          enableParagraphLeafStop = enableParagraphLeafStop,
+          suppressedStopOffsets = suppressedLeafStopOffsets,
+          base = visualTransformation,
+        )
+      } else {
+        visualTransformation
+      }
+    }
+  val transformed = remember(value.text, effectiveVisualTransformation) {
+    effectiveVisualTransformation.filter(AnnotatedString(value.text))
   }
   val currentOffsetMappingState = rememberUpdatedState(transformed.offsetMapping)
+  val resolvedInkColor =
+    if (textStyle.color != Color.Unspecified) textStyle.color else LocalContentColor.current
+  val currentInkColorState = rememberUpdatedState(resolvedInkColor)
 
-  val textInkLuminance =
-    if (textStyle.color != Color.Unspecified) textStyle.color.luminance()
-    else LocalContentColor.current.luminance()
+  val textInkLuminance = resolvedInkColor.luminance()
   val isDarkBackground = textInkLuminance > 0.5f
   val spellingColor = if (isDarkBackground) Color(0xFFFF6B6B) else Color(0xFFD32F2F)
   val grammarColor = if (isDarkBackground) Color(0xFF64B5F6) else Color(0xFF1976D2)
@@ -74,16 +101,34 @@ fun JournalFeedbackTextField(
 
   BasicTextField(
     value = value,
-    onValueChange = onValueChange,
+    onValueChange = { incoming ->
+      val restoredOffset =
+        LeafTypographyRules.detectLeafFullStopBackspace(
+          previous = value,
+          incoming = incoming,
+          leafStopActiveInSession = enableParagraphLeafStop,
+          suppressedStopOffsets = suppressedLeafStopOffsets,
+        )
+      if (restoredOffset != null) {
+        // First Backspace restores the ordinary '.' character instead of deleting it.
+        onLeafFullStopRestored(restoredOffset)
+        onValueChange(value)
+      } else {
+        onValueChange(incoming)
+      }
+    },
     textStyle = textStyle,
     cursorBrush = cursorBrush,
-    visualTransformation = visualTransformation,
+    visualTransformation = effectiveVisualTransformation,
     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
     onTextLayout = { textLayoutResult = it },
     modifier =
       modifier
         .onFocusChanged { focusState -> onFocusChanged(focusState.isFocused) }
-        .semantics { writingFeedbackSpans = visibleSpans },
+        .semantics {
+          editableText = AnnotatedString(value.text)
+          writingFeedbackSpans = visibleSpans
+        },
     decorationBox = { innerTextField ->
       val startGutter =
         if (writingSurfaceConfig != null) exerciseBookTextStartPadding(writingSurfaceConfig)
@@ -107,12 +152,26 @@ fun JournalFeedbackTextField(
             .drawWithContent {
             drawContent()
             val layout = textLayoutResult ?: return@drawWithContent
-            val activeSpans = currentSpansState.value
-            if (!currentVisibleState.value || activeSpans.isEmpty()) return@drawWithContent
             val rawText = currentRawTextState.value
             val laidOutTextLength = layout.layoutInput.text.length
             if (rawText.isEmpty() || laidOutTextLength == 0) return@drawWithContent
             val offsetMapping = currentOffsetMappingState.value
+
+            if (enableLowercaseILeaf || enableParagraphLeafStop) {
+              drawLeafTypographyDecorations(
+                layout = layout,
+                rawText = rawText,
+                inkColor = currentInkColorState.value,
+                enableLowercaseILeaf = enableLowercaseILeaf,
+                enableParagraphLeafStop = enableParagraphLeafStop,
+                suppressedStopOffsets = suppressedLeafStopOffsets,
+                offsetMapping = offsetMapping,
+                textOriginOffset = androidx.compose.ui.geometry.Offset(startGutter.toPx(), 0f),
+              )
+            }
+
+            val activeSpans = currentSpansState.value
+            if (!currentVisibleState.value || activeSpans.isEmpty()) return@drawWithContent
 
             val waveAmplitude = 1.35.dp.toPx()
             val waveHalfCycle = 2.6.dp.toPx()

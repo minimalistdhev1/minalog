@@ -97,6 +97,8 @@ class SettingsViewModel(
 
   val themeMode: StateFlow<ThemeMode> = themeManager.themeMode
   val appFontFamily: StateFlow<AppFontFamily> = themeManager.appFontFamily
+  val appFontWeight: StateFlow<com.example.data.preferences.AppFontWeight> =
+    themeManager.appFontWeight
   val appAccentPreset: StateFlow<AppAccentPreset> = themeManager.appAccentPreset
   val appAccentCustomColorArgb: StateFlow<Int> = themeManager.appAccentCustomColorArgb
   val randomizeThemeOnLaunch: StateFlow<Boolean> = themeManager.randomizeThemeOnLaunch
@@ -172,6 +174,10 @@ class SettingsViewModel(
 
   fun setAppFontFamily(fontFamily: AppFontFamily) {
     themeManager.selectAppFontFamily(fontFamily)
+  }
+
+  fun setAppFontWeight(fontWeight: com.example.data.preferences.AppFontWeight) {
+    themeManager.selectAppFontWeight(fontWeight)
   }
 
   fun setAppAccentPreset(preset: AppAccentPreset) {

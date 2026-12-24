@@ -43,7 +43,7 @@ class ExampleRobolectricTest {
     composeRule.setContent { MinalogSplashCard() }
     composeRule.onNodeWithTag("minalog_splash_card").assertIsDisplayed()
     composeRule.onNodeWithText("minalog").assertIsDisplayed()
-    composeRule.onNodeWithText("A PERSONAL SPACE BY M").assertIsDisplayed()
+    composeRule.onNodeWithText("Your Personal Thought Space.").assertIsDisplayed()
   }
 
   @Test

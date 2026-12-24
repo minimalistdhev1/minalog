@@ -99,7 +99,7 @@ class MandMsUiFlowTest {
     composeRule.waitForIdle()
 
     composeRule
-      .onNodeWithTag("home_list_content")
+      .onNodeWithTag("home_grid_content")
       .performScrollToNode(androidx.compose.ui.test.hasText("Evening Reflection"))
     composeRule.onNodeWithText("Evening Reflection").assertIsDisplayed()
   }

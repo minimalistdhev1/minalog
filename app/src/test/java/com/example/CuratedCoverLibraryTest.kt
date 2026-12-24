@@ -429,12 +429,12 @@ class CuratedCoverLibraryTest {
 
       waitUntilCondition {
         composeRule.mainClock.advanceTimeBy(50)
-        composeRule.onAllNodesWithTag("home_list_content").fetchSemanticsNodes().isNotEmpty()
+        composeRule.onAllNodesWithTag("home_grid_content").fetchSemanticsNodes().isNotEmpty()
       }
       composeRule
-        .onNodeWithTag("home_list_content")
-        .performScrollToNode(hasTestTag("note_card_$targetNoteId"))
-      composeRule.onNodeWithTag("note_card_$targetNoteId").performClick()
+        .onNodeWithTag("home_grid_content")
+        .performScrollToNode(hasTestTag("home_grid_note_card_$targetNoteId"))
+      composeRule.onNodeWithTag("home_grid_note_card_$targetNoteId").performClick()
       waitUntilCondition {
         composeRule.mainClock.advanceTimeBy(50)
         composeRule.onAllNodesWithTag("editor_more_button").fetchSemanticsNodes().isNotEmpty()

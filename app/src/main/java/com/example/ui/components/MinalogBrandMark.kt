@@ -54,8 +54,8 @@ fun MinalogSplashCard(modifier: Modifier = Modifier) {
         color = MinalogGold,
       )
       Text(
-        text = "A PERSONAL SPACE BY M",
-        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 2.sp),
+        text = stringResource(R.string.minalog_tagline),
+        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.8.sp),
         color = MinalogGoldMuted,
         textAlign = TextAlign.Center,
       )

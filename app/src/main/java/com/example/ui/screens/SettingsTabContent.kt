@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.preferences.AppFontFamily
+import com.example.data.preferences.AppFontWeight
 import com.example.data.preferences.FontCategory
 import com.example.data.preferences.HomeSortOrder
 import com.example.data.preferences.JournalLibraryViewMode
@@ -540,9 +541,11 @@ fun LazyListScope.themesTabContent(
 fun LazyListScope.fontsTabContent(
   context: Context,
   appFontFamily: AppFontFamily,
+  appFontWeight: AppFontWeight = AppFontWeight.REGULAR,
   selectedAppFontCategory: FontCategory,
   onSelectAppFontCategory: (FontCategory) -> Unit,
   onAppFontFamilySelected: (AppFontFamily) -> Unit,
+  onAppFontWeightSelected: (AppFontWeight) -> Unit = {},
   widgetDefaults: WidgetDefaultsConfig,
   selectedWidgetFontCategory: FontCategory,
   onSelectWidgetFontCategory: (FontCategory) -> Unit,
@@ -556,6 +559,7 @@ fun LazyListScope.fontsTabContent(
   // Section A: App Fonts
   item(key = "app_fonts_header") {
     val activePreviewFamily = composeFontFamilyFor(appFontFamily)
+    val activePreviewWeight = appFontWeight.toComposeFontWeight()
     Column(
       modifier = Modifier.fillMaxWidth().testTag("settings_app_fonts_section"),
       verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -592,38 +596,108 @@ fun LazyListScope.fontsTabContent(
               color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Text(
-              text = appFontFamily.category.label,
+              text = "${appFontFamily.category.label} • ${appFontWeight.label}",
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
           }
           Text(
             text = appFontFamily.label,
-            style = MaterialTheme.typography.titleLarge.copy(fontFamily = activePreviewFamily),
+            style =
+              MaterialTheme.typography.titleLarge.copy(
+                fontFamily = activePreviewFamily,
+                fontWeight = activePreviewWeight,
+              ),
             color = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.testTag("font_live_preview_title"),
           )
           Text(
             text = "${appFontFamily.sampleText} — Aa Bb Cc 123!",
-            style = MaterialTheme.typography.bodyLarge.copy(fontFamily = activePreviewFamily),
+            style =
+              MaterialTheme.typography.bodyLarge.copy(
+                fontFamily = activePreviewFamily,
+                fontWeight = activePreviewWeight,
+              ),
             color = MaterialTheme.colorScheme.onSecondaryContainer,
           )
         }
       }
+    }
+  }
 
-      FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+  item(key = "app_font_weight_card") {
+    Surface(
+      shape = MaterialTheme.shapes.medium,
+      color = MaterialTheme.colorScheme.surfaceContainerLow,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+      modifier = Modifier.fillMaxWidth().testTag("font_weight_card"),
+    ) {
+      Column(
+        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        FontCategory.entries.forEach { category ->
-          FilterChip(
-            selected = selectedAppFontCategory == category,
-            onClick = { onSelectAppFontCategory(category) },
-            label = { Text(category.label) },
-            modifier = Modifier.testTag("font_category_chip_${category.name.lowercase()}"),
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Font Weight",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = appFontWeight.label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.testTag("font_weight_readout"),
           )
         }
+        Slider(
+          value = appFontWeight.sliderIndex,
+          onValueChange = { onAppFontWeightSelected(AppFontWeight.fromSliderIndex(it)) },
+          valueRange = 0f..(AppFontWeight.entries.lastIndex.toFloat()),
+          steps = AppFontWeight.entries.size - 2,
+          modifier = Modifier.testTag("font_weight_slider"),
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          AppFontWeight.entries.forEach { weight ->
+            Text(
+              text = weight.label,
+              style = MaterialTheme.typography.labelSmall,
+              color =
+                if (weight == appFontWeight) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+        Text(
+          text =
+            "Applied natively without outlines or shadows. Bundled offline fonts ship as single-weight static files, so subtle weight variation depends on platform font support.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(top = 4.dp),
+        )
+      }
+    }
+  }
+
+  item(key = "app_font_category_chips") {
+    FlowRow(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      FontCategory.entries.forEach { category ->
+        FilterChip(
+          selected = selectedAppFontCategory == category,
+          onClick = { onSelectAppFontCategory(category) },
+          label = { Text(category.label) },
+          modifier = Modifier.testTag("font_category_chip_${category.name.lowercase()}"),
+        )
       }
     }
   }

@@ -5,6 +5,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.local.BuiltInAffirmationsCatalog
+import com.example.data.local.InspireMeShuffleBag
+import com.example.data.local.InspireMeShuffleState
 import com.example.data.local.InspirationCategory
 import com.example.data.local.NoteEntity
 import com.example.data.local.OfflineAffirmationPrompts
@@ -14,6 +17,7 @@ import com.example.data.repository.PendingDeleteKind
 import com.example.data.repository.PendingDeletionManager
 import com.example.data.repository.PendingUndoEvent
 import com.example.data.repository.PreferencesRepository
+import kotlin.random.Random
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +25,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 import com.example.data.preferences.AffirmationScheduleConfig
 import com.example.widget.AffirmationScheduleEngine
@@ -34,6 +40,8 @@ data class AffirmationsUiState(
   val selectedInspirationCategory: InspirationCategory = InspirationCategory.AFFIRMATIONS,
   val randomSuggestion: String? = null,
   val randomSuggestionCategory: InspirationCategory = InspirationCategory.AFFIRMATIONS,
+  val randomSuggestionId: String? = null,
+  val randomSuggestionCategoryTitle: String? = null,
   val activeUndoEvent: PendingUndoEvent? = null,
   val statusMessage: String? = null,
   val errorMessage: String? = null,
@@ -43,6 +51,8 @@ private data class SuggestionState(
   val selectedCategory: InspirationCategory = InspirationCategory.AFFIRMATIONS,
   val text: String? = null,
   val suggestionCategory: InspirationCategory = InspirationCategory.AFFIRMATIONS,
+  val affirmationId: String? = null,
+  val topicCategoryTitle: String? = null,
 )
 
 class AffirmationsViewModel(
@@ -50,12 +60,33 @@ class AffirmationsViewModel(
   private val preferencesRepository: PreferencesRepository,
   private val onWidgetDataChanged: suspend () -> Unit = {},
   private val pendingDeletionManager: PendingDeletionManager = PendingDeletionManager(),
+  private val inspireMeRandom: Random = Random.Default,
 ) : ViewModel() {
 
   private val suggestionState = MutableStateFlow(SuggestionState())
   private val lastShownByCategory = mutableMapOf<InspirationCategory, String>()
+  private val inspireMeDrawMutex = Mutex()
+  private val shuffleStateLock = Any()
+  @Volatile private var cachedShuffleState: InspireMeShuffleState? = null
+  @Volatile private var latestShuffleStateToPersist: InspireMeShuffleState? = null
   private val statusMessage = MutableStateFlow<String?>(null)
   private val errorMessage = MutableStateFlow<String?>(null)
+
+  init {
+    viewModelScope.launch {
+      inspireMeDrawMutex.withLock {
+        val hasCached = synchronized(shuffleStateLock) { cachedShuffleState != null }
+        if (!hasCached) {
+          val persisted = preferencesRepository.inspireMeShuffleState.first()
+          synchronized(shuffleStateLock) {
+            if (cachedShuffleState == null) {
+              cachedShuffleState = persisted
+            }
+          }
+        }
+      }
+    }
+  }
 
   val uiState: StateFlow<AffirmationsUiState> =
     combine(
@@ -82,6 +113,8 @@ class AffirmationsViewModel(
           selectedInspirationCategory = suggestion.selectedCategory,
           randomSuggestion = suggestion.text,
           randomSuggestionCategory = suggestion.suggestionCategory,
+          randomSuggestionId = suggestion.affirmationId,
+          randomSuggestionCategoryTitle = suggestion.topicCategoryTitle,
           activeUndoEvent = undoEvent?.takeIf { it.kind == PendingDeleteKind.NOTE },
           statusMessage = status,
           errorMessage = error,
@@ -197,15 +230,96 @@ class AffirmationsViewModel(
   }
 
   fun generateRandomForCategory(category: InspirationCategory) {
-    val lastShown = lastShownByCategory[category]
-    val nextPrompt = OfflineAffirmationPrompts.randomPrompt(category = category, excluding = lastShown)
-    lastShownByCategory[category] = nextPrompt
-    suggestionState.value =
-      SuggestionState(
-        selectedCategory = category,
-        text = nextPrompt,
-        suggestionCategory = category,
-      )
+    if (category != InspirationCategory.AFFIRMATIONS) {
+      val lastShown = lastShownByCategory[category]
+      val nextPrompt =
+        OfflineAffirmationPrompts.randomPrompt(
+          category = category,
+          excluding = lastShown,
+          random = inspireMeRandom,
+        )
+      lastShownByCategory[category] = nextPrompt
+      suggestionState.value =
+        SuggestionState(
+          selectedCategory = category,
+          text = nextPrompt,
+          suggestionCategory = category,
+          affirmationId = null,
+          topicCategoryTitle = null,
+        )
+      return
+    }
+
+    val fastDraw =
+      synchronized(shuffleStateLock) {
+        val current = cachedShuffleState
+        if (current != null) {
+          val draw =
+            InspireMeShuffleBag.drawNext(
+              catalog = BuiltInAffirmationsCatalog.entries,
+              state = current,
+              random = inspireMeRandom,
+            )
+          if (draw != null) {
+            cachedShuffleState = draw.nextState
+            latestShuffleStateToPersist = draw.nextState
+          }
+          draw
+        } else {
+          null
+        }
+      }
+
+    if (fastDraw != null) {
+      lastShownByCategory[category] = fastDraw.affirmation.text
+      suggestionState.value =
+        SuggestionState(
+          selectedCategory = category,
+          text = fastDraw.affirmation.text,
+          suggestionCategory = category,
+          affirmationId = fastDraw.affirmation.id,
+          topicCategoryTitle = fastDraw.affirmation.categoryTitle,
+        )
+      viewModelScope.launch {
+        inspireMeDrawMutex.withLock {
+          val toPersist = synchronized(shuffleStateLock) { latestShuffleStateToPersist }
+          if (toPersist != null) {
+            preferencesRepository.setInspireMeShuffleState(toPersist)
+          }
+        }
+      }
+      return
+    }
+
+    viewModelScope.launch {
+      inspireMeDrawMutex.withLock {
+        val loadedState =
+          synchronized(shuffleStateLock) { cachedShuffleState }
+            ?: preferencesRepository.inspireMeShuffleState.first()
+        val draw =
+          InspireMeShuffleBag.drawNext(
+            catalog = BuiltInAffirmationsCatalog.entries,
+            state = loadedState,
+            random = inspireMeRandom,
+          )
+        if (draw != null) {
+          synchronized(shuffleStateLock) {
+            cachedShuffleState = draw.nextState
+            latestShuffleStateToPersist = draw.nextState
+          }
+          preferencesRepository.setInspireMeShuffleState(draw.nextState)
+          lastShownByCategory[category] = draw.affirmation.text
+          suggestionState.value =
+            SuggestionState(
+              selectedCategory = category,
+              text = draw.affirmation.text,
+              suggestionCategory = category,
+              affirmationId = draw.affirmation.id,
+              topicCategoryTitle = draw.affirmation.categoryTitle,
+            )
+        }
+      }
+    }
   }
 
   fun saveRandomSuggestion(setAsDaily: Boolean) {

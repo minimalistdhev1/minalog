@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.preferences.AppFontFamily
+import com.example.data.preferences.AppFontWeight
 import com.example.data.preferences.WidgetFontFamily
 
 val LoraFontFamily = FontFamily(Font(R.font.lora, FontWeight.Normal))
@@ -56,19 +57,44 @@ fun composeFontFamilyFor(appFontFamily: AppFontFamily): FontFamily {
     .getOrElse { FontFamily.SansSerif }
 }
 
-fun buildMandMsTypography(appFontFamily: AppFontFamily = AppFontFamily.SERIF): Typography {
+private fun resolveTierWeight(base: AppFontWeight, offsetSteps: Int = 0): FontWeight {
+  val weights = listOf(
+    FontWeight.Light,
+    FontWeight.Normal,
+    FontWeight.Medium,
+    FontWeight.SemiBold,
+    FontWeight.Bold,
+    FontWeight.ExtraBold,
+  )
+  val baseIndex =
+    when (base) {
+      AppFontWeight.LIGHT -> 0
+      AppFontWeight.REGULAR -> 1
+      AppFontWeight.MEDIUM -> 2
+      AppFontWeight.SEMI_BOLD -> 3
+      AppFontWeight.BOLD -> 4
+    }
+  return weights[(baseIndex + offsetSteps).coerceIn(0, weights.lastIndex)]
+}
+
+fun buildMandMsTypography(
+  appFontFamily: AppFontFamily = AppFontFamily.SERIF,
+  appFontWeight: AppFontWeight = AppFontWeight.REGULAR,
+): Typography {
   val family = composeFontFamilyFor(appFontFamily)
   val isExpressiveDisplay =
     appFontFamily == AppFontFamily.BANGERS ||
       appFontFamily == AppFontFamily.PACIFICO ||
       appFontFamily == AppFontFamily.CINZEL_DECORATIVE
   val letterSpacingAdjust = if (appFontFamily == AppFontFamily.BANGERS) 0.6.sp else 0.sp
+  val bodyWeight = resolveTierWeight(appFontWeight, 0)
+  val headingWeight = resolveTierWeight(appFontWeight, 1)
 
   return Typography(
     displaySmall =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Normal,
+        fontWeight = bodyWeight,
         fontSize = 32.sp,
         lineHeight = 42.sp,
         letterSpacing = (-0.15).sp,
@@ -76,7 +102,7 @@ fun buildMandMsTypography(appFontFamily: AppFontFamily = AppFontFamily.SERIF): T
     headlineMedium =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Medium,
+        fontWeight = headingWeight,
         fontSize = 26.sp,
         lineHeight = 36.sp,
         letterSpacing = letterSpacingAdjust,
@@ -84,7 +110,7 @@ fun buildMandMsTypography(appFontFamily: AppFontFamily = AppFontFamily.SERIF): T
     headlineSmall =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Normal,
+        fontWeight = bodyWeight,
         fontSize = 22.sp,
         lineHeight = 32.sp,
         letterSpacing = letterSpacingAdjust,
@@ -92,7 +118,7 @@ fun buildMandMsTypography(appFontFamily: AppFontFamily = AppFontFamily.SERIF): T
     titleLarge =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Medium,
+        fontWeight = headingWeight,
         fontSize = 20.sp,
         lineHeight = 30.sp,
         letterSpacing = letterSpacingAdjust,
@@ -100,7 +126,7 @@ fun buildMandMsTypography(appFontFamily: AppFontFamily = AppFontFamily.SERIF): T
     titleMedium =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = headingWeight,
         fontSize = 16.sp,
         lineHeight = 24.sp,
         letterSpacing = (if (isExpressiveDisplay) 0.4 else 0.1).sp,
@@ -108,7 +134,7 @@ fun buildMandMsTypography(appFontFamily: AppFontFamily = AppFontFamily.SERIF): T
     titleSmall =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Medium,
+        fontWeight = headingWeight,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = (if (isExpressiveDisplay) 0.35 else 0.1).sp,
@@ -116,7 +142,7 @@ fun buildMandMsTypography(appFontFamily: AppFontFamily = AppFontFamily.SERIF): T
     bodyLarge =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Normal,
+        fontWeight = bodyWeight,
         fontSize = 16.sp,
         lineHeight = 26.sp,
         letterSpacing = (if (isExpressiveDisplay) 0.45 else 0.2).sp,
@@ -124,7 +150,7 @@ fun buildMandMsTypography(appFontFamily: AppFontFamily = AppFontFamily.SERIF): T
     bodyMedium =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Normal,
+        fontWeight = bodyWeight,
         fontSize = 14.sp,
         lineHeight = 22.sp,
         letterSpacing = (if (isExpressiveDisplay) 0.35 else 0.15).sp,
@@ -132,7 +158,7 @@ fun buildMandMsTypography(appFontFamily: AppFontFamily = AppFontFamily.SERIF): T
     bodySmall =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Normal,
+        fontWeight = bodyWeight,
         fontSize = 12.sp,
         lineHeight = 18.sp,
         letterSpacing = (if (isExpressiveDisplay) 0.3 else 0.15).sp,
@@ -140,7 +166,7 @@ fun buildMandMsTypography(appFontFamily: AppFontFamily = AppFontFamily.SERIF): T
     labelLarge =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = headingWeight,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         letterSpacing = (if (isExpressiveDisplay) 0.4 else 0.1).sp,
@@ -148,7 +174,7 @@ fun buildMandMsTypography(appFontFamily: AppFontFamily = AppFontFamily.SERIF): T
     labelMedium =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Medium,
+        fontWeight = resolveTierWeight(appFontWeight, 0),
         fontSize = 12.sp,
         lineHeight = 17.sp,
         letterSpacing = 0.4.sp,
@@ -156,7 +182,7 @@ fun buildMandMsTypography(appFontFamily: AppFontFamily = AppFontFamily.SERIF): T
     labelSmall =
       TextStyle(
         fontFamily = family,
-        fontWeight = FontWeight.Medium,
+        fontWeight = resolveTierWeight(appFontWeight, 0),
         fontSize = 11.sp,
         lineHeight = 15.sp,
         letterSpacing = 0.5.sp,

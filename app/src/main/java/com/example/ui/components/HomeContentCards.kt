@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.JournalEntity
 import com.example.data.local.NoteEntity
+import com.example.ui.theme.LocalAppFontWeight
 import com.example.ui.util.HomeDateFormatter
 import com.example.ui.util.LocalImageStorageHelper
 import com.example.ui.viewmodel.HomeContentItem
@@ -120,29 +121,11 @@ fun HomeAffirmationListCard(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-          Surface(
-            shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-          ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Spa,
-              contentDescription = null,
-              modifier = Modifier.size(12.dp),
-              tint = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-              text = "Affirmation",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-          }
-        }
+          FrostedCardLabel(
+            text = "Affirmation",
+            isDarkBackground = MaterialTheme.colorScheme.primaryContainer.luminance() < 0.45f,
+            icon = Icons.Rounded.Spa,
+          )
 
         Row(verticalAlignment = Alignment.CenterVertically) {
           IconButton(
@@ -358,20 +341,11 @@ fun HomeJournalListCard(
               else MaterialTheme.colorScheme.primary,
           )
           if (isLockedPreview) {
-            Surface(
-              shape = RoundedCornerShape(5.dp),
-              color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ) {
-              Text(
-                text = "PROTECTED",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier =
-                  Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    .testTag("home_journal_protected_label_${journal.id}"),
-              )
-            }
+            FrostedCardLabel(
+              text = "PROTECTED",
+              isDarkBackground = MaterialTheme.colorScheme.surfaceContainerLow.luminance() < 0.45f,
+              labelModifier = Modifier.testTag("home_journal_protected_label_${journal.id}"),
+            )
           }
         }
         Spacer(modifier = Modifier.height(2.dp))
@@ -503,16 +477,27 @@ fun HomeNoteGridCard(
           )
         }
 
+        val isDarkNoteSurface =
+          if (wallpaperAvgArgb != null) {
+            LocalImageStorageHelper.relativeLuminanceOfArgb(wallpaperAvgArgb!!) < 0.45f
+          } else {
+            MaterialTheme.colorScheme.surfaceContainerLow.luminance() < 0.45f
+          }
+        val noteBadgeColors = frostedGlassBadgeColors(isDarkNoteSurface)
+        val appFontWeight = LocalAppFontWeight.current.toComposeFontWeight()
+
         if (isLockedPreview) {
-          Box(
+          MiniatureDiaryContentArea(
+            topPadding = 10.dp,
+            endPadding = 10.dp,
+            bottomPadding = 10.dp,
+            contentAlignment = Alignment.Center,
             modifier =
-              Modifier.fillMaxSize()
-                .background(
-                  if (bmp != null) MaterialTheme.colorScheme.surface.copy(alpha = 0.42f)
+              Modifier.background(
+                  if (bmp != null) MaterialTheme.colorScheme.surface.copy(alpha = 0.28f)
                   else Color.Transparent
                 )
                 .testTag("home_grid_note_protected_overlay_${note.id}"),
-            contentAlignment = Alignment.Center,
           ) {
             Column(
               horizontalAlignment = Alignment.CenterHorizontally,
@@ -520,81 +505,79 @@ fun HomeNoteGridCard(
             ) {
               Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                border =
-                  BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                modifier = Modifier.size(40.dp).testTag("home_grid_note_lock_badge_${note.id}"),
+                color = noteBadgeColors.containerColor,
+                border = BorderStroke(0.6.dp, noteBadgeColors.borderColor),
+                modifier = Modifier.size(36.dp).testTag("home_grid_note_lock_badge_${note.id}"),
               ) {
                 Box(contentAlignment = Alignment.Center) {
                   Icon(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = "Protected note",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+                    tint = noteBadgeColors.contentColor,
+                    modifier = Modifier.size(18.dp),
                   )
                 }
               }
-              Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-              ) {
-                Text(
-                  text = "PROTECTED",
-                  style = MaterialTheme.typography.labelSmall,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                  modifier =
-                    Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                      .testTag("home_grid_note_protected_label_${note.id}"),
-                )
-              }
+              FrostedCardLabel(
+                text = "PROTECTED",
+                isDarkBackground = isDarkNoteSurface,
+                labelModifier = Modifier.testTag("home_grid_note_protected_label_${note.id}"),
+              )
             }
           }
         } else {
-          Column(
-            modifier = Modifier.fillMaxSize().padding(12.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+          MiniatureDiaryContentArea(
+            topPadding = 10.dp,
+            endPadding = 10.dp,
+            bottomPadding = 10.dp,
+            contentAlignment = Alignment.TopStart,
           ) {
-            Surface(
-              shape = MaterialTheme.shapes.small,
-              color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+            Column(
+              modifier = Modifier.fillMaxSize(),
+              verticalArrangement = Arrangement.SpaceBetween,
             ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Icon(
-                  imageVector = Icons.Outlined.Description,
-                  contentDescription = null,
-                  modifier = Modifier.size(11.dp),
-                  tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                  text = "Note",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-            }
-            if (note.content.isNotBlank()) {
-              val gridBodyColor =
-                if (wallpaperAvgArgb != null) {
-                  if (LocalImageStorageHelper.relativeLuminanceOfArgb(wallpaperAvgArgb!!) < 0.45f) {
-                    Color(CoverContrastHelper.LIGHT_INK_ARGB)
-                  } else {
-                    Color(CoverContrastHelper.DARK_INK_ARGB)
-                  }
-                } else {
-                  MaterialTheme.colorScheme.onSurface
-                }
-              Text(
-                text = note.content,
-                style = MaterialTheme.typography.bodySmall,
-                color = gridBodyColor,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
+              FrostedCardLabel(
+                text = "Note",
+                isDarkBackground = isDarkNoteSurface,
+                icon = Icons.Outlined.Description,
+                modifier = Modifier.padding(end = 30.dp),
               )
+              if (note.content.isNotBlank()) {
+                val isRainbow = isRainbowPopColor(note.textColorArgb)
+                val gridBodyColor =
+                  when {
+                    isRainbow -> Color.Unspecified
+                    note.textColorArgb != null -> Color(note.textColorArgb)
+                    wallpaperAvgArgb != null ->
+                      if (isDarkNoteSurface) Color(CoverContrastHelper.LIGHT_INK_ARGB)
+                      else Color(CoverContrastHelper.DARK_INK_ARGB)
+                    else -> MaterialTheme.colorScheme.onSurface
+                  }
+                val previewStyle =
+                  MaterialTheme.typography.bodySmall.copy(fontWeight = appFontWeight)
+                if (isRainbow) {
+                  Text(
+                    text =
+                      TextColorPaletteCatalog.buildRainbowPopAnnotatedString(
+                        text = note.content,
+                        isDarkBackground = isDarkNoteSurface,
+                      ),
+                    style = previewStyle,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().testTag("home_grid_note_preview_${note.id}"),
+                  )
+                } else {
+                  Text(
+                    text = note.content,
+                    style = previewStyle,
+                    color = gridBodyColor,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().testTag("home_grid_note_preview_${note.id}"),
+                  )
+                }
+              }
             }
           }
         }
@@ -606,20 +589,22 @@ fun HomeNoteGridCard(
           if (note.isFavourite) {
             Surface(
               shape = CircleShape,
-              color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+              color = noteBadgeColors.containerColor,
+              border = BorderStroke(0.6.dp, noteBadgeColors.borderColor),
               modifier = Modifier.padding(end = 2.dp),
             ) {
               Icon(
                 imageVector = Icons.Rounded.Star,
                 contentDescription = "Favourite note",
                 tint = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.padding(4.dp).size(14.dp),
+                modifier = Modifier.padding(4.dp).size(13.dp),
               )
             }
           }
           Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+            color = noteBadgeColors.containerColor,
+            border = BorderStroke(0.6.dp, noteBadgeColors.borderColor),
           ) {
             Box {
               IconButton(
@@ -811,37 +796,39 @@ fun HomeJournalGridCard(
                 Modifier.fillMaxSize().testTag("home_grid_journal_cover_image_${journal.id}"),
             )
           } else {
+            val journalBadgeColors = frostedGlassBadgeColors(!isLightCover)
             Box(
               modifier = Modifier.fillMaxSize().background(defaultBrush),
-              contentAlignment = Alignment.Center,
             ) {
               if (!isLockedPreview) {
-                Column(
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                MiniatureDiaryContentArea(
+                  contentAlignment = Alignment.Center,
                 ) {
-                  Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                    modifier = Modifier.size(38.dp),
+                  Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                   ) {
-                    Box(contentAlignment = Alignment.Center) {
-                      Icon(
-                        imageVector =
-                          if (isAudioJournal) Icons.Rounded.Mic else Icons.Outlined.Book,
-                        contentDescription = null,
-                        tint =
-                          if (isAudioJournal) MaterialTheme.colorScheme.secondary
-                          else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp),
-                      )
+                    Surface(
+                      shape = CircleShape,
+                      color = journalBadgeColors.containerColor,
+                      border = BorderStroke(0.6.dp, journalBadgeColors.borderColor),
+                      modifier = Modifier.size(36.dp),
+                    ) {
+                      Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                          imageVector =
+                            if (isAudioJournal) Icons.Rounded.Mic else Icons.Outlined.Book,
+                          contentDescription = null,
+                          tint = journalBadgeColors.contentColor,
+                          modifier = Modifier.size(18.dp),
+                        )
+                      }
                     }
+                    FrostedCardLabel(
+                      text = if (isAudioJournal) "AUDIO" else "JOURNAL",
+                      isDarkBackground = !isLightCover,
+                    )
                   }
-                  Text(
-                    text = if (isAudioJournal) "AUDIO" else "JOURNAL",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
                 }
               }
             }
@@ -859,17 +846,19 @@ fun HomeJournalGridCard(
             )
           }
 
+          val topBadgeColors = frostedGlassBadgeColors(!isLightCover)
           if (journal.isFavourite) {
             Surface(
               shape = CircleShape,
-              color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+              color = topBadgeColors.containerColor,
+              border = BorderStroke(0.6.dp, topBadgeColors.borderColor),
               modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
             ) {
               Icon(
                 imageVector = Icons.Rounded.Star,
                 contentDescription = "Favourite journal",
                 tint = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.padding(4.dp).size(14.dp),
+                modifier = Modifier.padding(4.dp).size(13.dp),
               )
             }
           }
@@ -877,7 +866,8 @@ fun HomeJournalGridCard(
           Box(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
             Surface(
               shape = CircleShape,
-              color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
+              color = topBadgeColors.containerColor,
+              border = BorderStroke(0.6.dp, topBadgeColors.borderColor),
             ) {
               HomeJournalOverflowMenu(
                 journal = journal,
@@ -941,8 +931,34 @@ fun HomeAffirmationGridCard(
   onDeleteClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current.applicationContext
   val note = item.note
   var showOverflowMenu by remember { mutableStateOf(false) }
+  var coverBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+  var coverAvgArgb by remember { mutableStateOf<Int?>(null) }
+  LaunchedEffect(note.id, note.wallpaperPath) {
+    val path = note.wallpaperPath
+    val loaded =
+      if (path.isNullOrBlank()) null
+      else {
+        LocalImageStorageHelper.loadImageBitmap(
+          path = path,
+          maxDimPx = LocalImageStorageHelper.THUMBNAIL_MAX_DIM_PX,
+          context = context,
+        )
+      }
+    coverBitmap = loaded
+    coverAvgArgb =
+      if (loaded != null) LocalImageStorageHelper.sampleAverageColorArgb(loaded) else null
+  }
+  val isDarkAffSurface =
+    if (coverAvgArgb != null) {
+      LocalImageStorageHelper.relativeLuminanceOfArgb(coverAvgArgb!!) < 0.45f
+    } else {
+      MaterialTheme.colorScheme.primaryContainer.luminance() < 0.45f
+    }
+  val affBadgeColors = frostedGlassBadgeColors(isDarkAffSurface)
+  val appFontWeight = LocalAppFontWeight.current.toComposeFontWeight()
   val formattedDate =
     remember(note.updatedAt, note.createdAt) {
       HomeDateFormatter.formatRelativeDate(note.updatedAt, note.createdAt)
@@ -960,87 +976,123 @@ fun HomeAffirmationGridCard(
       containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
       modifier = Modifier.fillMaxWidth().height(142.dp),
       spineWidth = 11.dp,
+      coverAverageArgb = coverAvgArgb,
     ) {
-      Column(
-        modifier = Modifier.fillMaxSize().padding(12.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
+      Box(modifier = Modifier.fillMaxSize()) {
+        coverBitmap?.let { bmp ->
+          Image(
+            bitmap = bmp,
+            contentDescription = "Affirmation cover artwork",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+        MiniatureDiaryContentArea(
+          topPadding = 10.dp,
+          endPadding = 10.dp,
+          bottomPadding = 10.dp,
+          contentAlignment = Alignment.TopStart,
         ) {
-          Surface(
-            shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.primaryContainer,
+          Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween,
           ) {
             Row(
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
               verticalAlignment = Alignment.CenterVertically,
             ) {
-              Icon(
-                imageVector = Icons.Rounded.Spa,
-                contentDescription = null,
-                modifier = Modifier.size(11.dp),
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-              )
-              Spacer(modifier = Modifier.width(3.dp))
-              Text(
+              FrostedCardLabel(
                 text = "Affirmation",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                isDarkBackground = isDarkAffSurface,
+                icon = Icons.Rounded.Spa,
+                modifier = Modifier.weight(1f, fill = false).padding(end = 4.dp),
               )
+              Box {
+                Surface(
+                  shape = CircleShape,
+                  color = affBadgeColors.containerColor,
+                  border = BorderStroke(0.6.dp, affBadgeColors.borderColor),
+                ) {
+                  IconButton(
+                    onClick = { showOverflowMenu = true },
+                    modifier = Modifier.size(28.dp).testTag("note_card_more_${note.id}"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.MoreVert,
+                      contentDescription = stringResource(R.string.action_more_options),
+                      tint = affBadgeColors.contentColor,
+                      modifier = Modifier.size(16.dp),
+                    )
+                  }
+                }
+                DropdownMenu(
+                  expanded = showOverflowMenu,
+                  onDismissRequest = { showOverflowMenu = false },
+                ) {
+                  DropdownMenuItem(
+                    text = {
+                      Text(if (note.isFavourite) "Remove Favourite" else "Add to Favourites")
+                    },
+                    onClick = {
+                      showOverflowMenu = false
+                      onToggleFavourite()
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Share") },
+                    onClick = {
+                      showOverflowMenu = false
+                      onShareClick()
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                    onClick = {
+                      showOverflowMenu = false
+                      onDeleteClick()
+                    },
+                  )
+                }
+              }
             }
-          }
-          Box {
-            IconButton(
-              onClick = { showOverflowMenu = true },
-              modifier = Modifier.size(28.dp).testTag("note_card_more_${note.id}"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.MoreVert,
-                contentDescription = stringResource(R.string.action_more_options),
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(16.dp),
+
+            val quoteText = note.content.ifBlank { note.title }.ifBlank { "Saved Affirmation" }
+            val isRainbow = isRainbowPopColor(note.textColorArgb)
+            val quoteColor =
+              when {
+                isRainbow -> Color.Unspecified
+                note.textColorArgb != null -> Color(note.textColorArgb)
+                coverAvgArgb != null ->
+                  if (isDarkAffSurface) Color(CoverContrastHelper.LIGHT_INK_ARGB)
+                  else Color(CoverContrastHelper.DARK_INK_ARGB)
+                else -> MaterialTheme.colorScheme.onPrimaryContainer
+              }
+            val quoteStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = appFontWeight)
+            if (isRainbow) {
+              Text(
+                text =
+                  TextColorPaletteCatalog.buildRainbowPopAnnotatedString(
+                    text = quoteText,
+                    isDarkBackground = isDarkAffSurface,
+                  ),
+                style = quoteStyle,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().testTag("home_grid_affirmation_preview_${note.id}"),
               )
-            }
-            DropdownMenu(
-              expanded = showOverflowMenu,
-              onDismissRequest = { showOverflowMenu = false },
-            ) {
-              DropdownMenuItem(
-                text = { Text(if (note.isFavourite) "Remove Favourite" else "Add to Favourites") },
-                onClick = {
-                  showOverflowMenu = false
-                  onToggleFavourite()
-                },
-              )
-              DropdownMenuItem(
-                text = { Text("Share") },
-                onClick = {
-                  showOverflowMenu = false
-                  onShareClick()
-                },
-              )
-              DropdownMenuItem(
-                text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
-                onClick = {
-                  showOverflowMenu = false
-                  onDeleteClick()
-                },
+            } else {
+              Text(
+                text = quoteText,
+                style = quoteStyle,
+                color = quoteColor,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().testTag("home_grid_affirmation_preview_${note.id}"),
               )
             }
           }
         }
-
-        val quoteText = note.content.ifBlank { note.title }.ifBlank { "Saved Affirmation" }
-        Text(
-          text = quoteText,
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onPrimaryContainer,
-          maxLines = 4,
-          overflow = TextOverflow.Ellipsis,
-        )
       }
     }
 

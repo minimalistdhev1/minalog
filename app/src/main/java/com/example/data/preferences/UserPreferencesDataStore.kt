@@ -13,9 +13,15 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.local.BuiltInAffirmation
+import com.example.data.local.BuiltInAffirmationsCatalog
+import com.example.data.local.InspireMeDrawResult
+import com.example.data.local.InspireMeShuffleBag
+import com.example.data.local.InspireMeShuffleState
 import com.example.data.repository.NoteFilter
 import java.io.IOException
 import java.util.Locale
+import kotlin.random.Random
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -35,6 +41,7 @@ class UserPreferencesDataStore(private val context: Context) {
   private object Keys {
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val APP_FONT_FAMILY = stringPreferencesKey("app_font_family")
+    val APP_FONT_WEIGHT = stringPreferencesKey("app_font_weight")
     val APP_ACCENT_PRESET = stringPreferencesKey("app_accent_preset")
     val APP_ACCENT_CUSTOM_COLOR = intPreferencesKey("app_accent_custom_color")
     val RANDOMIZE_THEME_ON_LAUNCH = booleanPreferencesKey("randomize_theme_on_launch")
@@ -85,6 +92,13 @@ class UserPreferencesDataStore(private val context: Context) {
     val JOURNALS_EDITOR_BINDING_ENABLED = booleanPreferencesKey("journals_editor_binding_enabled")
     val JOURNALS_EDITOR_BINDING_COLOR_ARGB = intPreferencesKey("journals_editor_binding_color_argb")
     val SAVED_CUSTOM_TEXT_COLORS = stringPreferencesKey("saved_custom_text_colors_csv")
+    val INSPIRE_ME_SHUFFLE_STATE_JSON = stringPreferencesKey("inspire_me_shuffle_state_json")
+
+    // Subtle leaf typography paragraph-stop preference cooldown
+    val LEAF_STOP_ENABLED = booleanPreferencesKey("leaf_stop_enabled")
+    val LEAF_STOP_REJECT_COUNT = intPreferencesKey("leaf_stop_reject_count")
+    val LEAF_STOP_LAST_REJECT_DAY = intPreferencesKey("leaf_stop_last_reject_day")
+    val LEAF_STOP_SUPPRESSED_UNTIL_MS = longPreferencesKey("leaf_stop_suppressed_until_ms")
 
     fun homeViewMode(filter: NoteFilter) = stringPreferencesKey("home_view_mode_${filter.name}")
 
@@ -160,6 +174,21 @@ class UserPreferencesDataStore(private val context: Context) {
   val appFontFamily: Flow<AppFontFamily> =
     safeDataFlow.map { preferences ->
       AppFontFamily.fromStoredName(preferences[Keys.APP_FONT_FAMILY])
+    }
+
+  val appFontWeight: Flow<AppFontWeight> =
+    safeDataFlow.map { preferences ->
+      AppFontWeight.fromStoredName(preferences[Keys.APP_FONT_WEIGHT])
+    }
+
+  val leafTypographyPreference: Flow<com.example.ui.components.LeafTypographyPreference> =
+    safeDataFlow.map { preferences ->
+      com.example.ui.components.LeafTypographyPreference(
+        leafFullStopEnabled = preferences[Keys.LEAF_STOP_ENABLED] ?: true,
+        rejectCount = preferences[Keys.LEAF_STOP_REJECT_COUNT] ?: 0,
+        lastRejectDayKey = preferences[Keys.LEAF_STOP_LAST_REJECT_DAY] ?: 0,
+        suppressedUntilEpochMs = preferences[Keys.LEAF_STOP_SUPPRESSED_UNTIL_MS] ?: 0L,
+      )
     }
 
   val transparentWallpaper: Flow<TransparentWallpaperConfig> =
@@ -271,9 +300,16 @@ class UserPreferencesDataStore(private val context: Context) {
       com.example.ui.components.decodeCustomColorsCsv(preferences[Keys.SAVED_CUSTOM_TEXT_COLORS])
     }
 
+  val inspireMeShuffleState: Flow<InspireMeShuffleState> =
+    safeDataFlow.map { preferences ->
+      InspireMeShuffleState.decodeFromJson(preferences[Keys.INSPIRE_ME_SHUFFLE_STATE_JSON])
+    }
+
   fun observeHomeViewMode(filter: NoteFilter): Flow<JournalLibraryViewMode> =
     safeDataFlow.map { preferences ->
-      JournalLibraryViewMode.fromStoredName(preferences[Keys.homeViewMode(filter)])
+      val stored = preferences[Keys.homeViewMode(filter)]
+      if (stored == null) JournalLibraryViewMode.GRID
+      else JournalLibraryViewMode.fromStoredName(stored)
     }
 
   val widgetDefaults: Flow<WidgetDefaultsConfig> =
@@ -332,6 +368,19 @@ class UserPreferencesDataStore(private val context: Context) {
 
   suspend fun setAppFontFamily(fontFamily: AppFontFamily) {
     context.dataStore.edit { preferences -> preferences[Keys.APP_FONT_FAMILY] = fontFamily.name }
+  }
+
+  suspend fun setAppFontWeight(fontWeight: AppFontWeight) {
+    context.dataStore.edit { preferences -> preferences[Keys.APP_FONT_WEIGHT] = fontWeight.name }
+  }
+
+  suspend fun setLeafTypographyPreference(pref: com.example.ui.components.LeafTypographyPreference) {
+    context.dataStore.edit { preferences ->
+      preferences[Keys.LEAF_STOP_ENABLED] = pref.leafFullStopEnabled
+      preferences[Keys.LEAF_STOP_REJECT_COUNT] = pref.rejectCount
+      preferences[Keys.LEAF_STOP_LAST_REJECT_DAY] = pref.lastRejectDayKey
+      preferences[Keys.LEAF_STOP_SUPPRESSED_UNTIL_MS] = pref.suppressedUntilEpochMs
+    }
   }
 
   suspend fun setTransparentWallpaper(filePath: String?, version: Long) {
@@ -509,6 +558,29 @@ class UserPreferencesDataStore(private val context: Context) {
           com.example.ui.components.encodeCustomColorsCsv(normalized)
       }
     }
+  }
+
+  suspend fun setInspireMeShuffleState(state: InspireMeShuffleState) {
+    context.dataStore.edit { preferences ->
+      preferences[Keys.INSPIRE_ME_SHUFFLE_STATE_JSON] = state.encodeToJson()
+    }
+  }
+
+  suspend fun drawNextInspireMeAffirmation(
+    catalog: List<BuiltInAffirmation> = BuiltInAffirmationsCatalog.entries,
+    random: Random = Random.Default,
+  ): InspireMeDrawResult? {
+    var result: InspireMeDrawResult? = null
+    context.dataStore.edit { preferences ->
+      val currentState =
+        InspireMeShuffleState.decodeFromJson(preferences[Keys.INSPIRE_ME_SHUFFLE_STATE_JSON])
+      val draw = InspireMeShuffleBag.drawNext(catalog = catalog, state = currentState, random = random)
+      if (draw != null) {
+        preferences[Keys.INSPIRE_ME_SHUFFLE_STATE_JSON] = draw.nextState.encodeToJson()
+        result = draw
+      }
+    }
+    return result
   }
 
   suspend fun setWidgetDefaults(defaults: WidgetDefaultsConfig) {

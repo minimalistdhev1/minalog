@@ -17,11 +17,13 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.AppAccentPreset
 import com.example.data.preferences.AppFontFamily
+import com.example.data.preferences.AppFontWeight
 import com.example.data.preferences.NotebookBindingConfig
 import com.example.data.preferences.ThemeMode
 
 val LocalThemeMode = staticCompositionLocalOf { ThemeMode.LIGHT }
 val LocalAppFontFamily = staticCompositionLocalOf { AppFontFamily.SERIF }
+val LocalAppFontWeight = staticCompositionLocalOf { AppFontWeight.REGULAR }
 val LocalAppAccentPreset = staticCompositionLocalOf { AppAccentPreset.FOREST_GREEN }
 val LocalNotebookRimEnabled = staticCompositionLocalOf { true }
 val LocalNotebookBindingConfig = staticCompositionLocalOf { NotebookBindingConfig() }
@@ -230,6 +232,7 @@ fun applyAccentToColorScheme(
 fun MandMsTheme(
   themeMode: ThemeMode = ThemeMode.LIGHT,
   appFontFamily: AppFontFamily = AppFontFamily.SERIF,
+  appFontWeight: AppFontWeight = AppFontWeight.REGULAR,
   accentPreset: AppAccentPreset = AppAccentPreset.FOREST_GREEN,
   customAccentColorArgb: Int = AppAccentPreset.FOREST_GREEN.primaryLightArgb,
   notebookRimEnabled: Boolean = true,
@@ -251,11 +254,15 @@ fun MandMsTheme(
     remember(baseColorScheme, accentPreset, customAccentColorArgb, effectiveMode) {
       applyAccentToColorScheme(baseColorScheme, accentPreset, customAccentColorArgb, effectiveMode)
     }
-  val typography = remember(appFontFamily) { buildMandMsTypography(appFontFamily) }
+  val typography =
+    remember(appFontFamily, appFontWeight) {
+      buildMandMsTypography(appFontFamily, appFontWeight)
+    }
 
   CompositionLocalProvider(
     LocalThemeMode provides effectiveMode,
     LocalAppFontFamily provides appFontFamily,
+    LocalAppFontWeight provides appFontWeight,
     LocalAppAccentPreset provides accentPreset,
     LocalNotebookRimEnabled provides notebookBindingConfig.enabled,
     LocalNotebookBindingConfig provides notebookBindingConfig,

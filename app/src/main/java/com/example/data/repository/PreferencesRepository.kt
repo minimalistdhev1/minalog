@@ -1,8 +1,14 @@
 package com.example.data.repository
 
+import com.example.data.local.BuiltInAffirmation
+import com.example.data.local.BuiltInAffirmationsCatalog
+import com.example.data.local.InspireMeDrawResult
+import com.example.data.local.InspireMeShuffleBag
+import com.example.data.local.InspireMeShuffleState
 import com.example.data.preferences.AffirmationScheduleConfig
 import com.example.data.preferences.AppAccentPreset
 import com.example.data.preferences.AppFontFamily
+import com.example.data.preferences.AppFontWeight
 import com.example.data.preferences.BindingMode
 import com.example.data.preferences.EditorWritingSurfaceConfig
 import com.example.data.preferences.HomeSortOrder
@@ -13,6 +19,7 @@ import com.example.data.preferences.TransparentWallpaperConfig
 import com.example.data.preferences.UserPreferencesDataStore
 import com.example.data.preferences.WidgetDefaultsConfig
 import com.example.data.preferences.WidgetInstanceConfig
+import kotlin.random.Random
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -29,6 +36,10 @@ interface PreferencesRepository {
   val remindersEnabled: Flow<Boolean>
     get() = flowOf(false)
   val appFontFamily: Flow<AppFontFamily>
+  val appFontWeight: Flow<AppFontWeight>
+    get() = flowOf(AppFontWeight.REGULAR)
+  val leafTypographyPreference: Flow<com.example.ui.components.LeafTypographyPreference>
+    get() = flowOf(com.example.ui.components.LeafTypographyPreference())
   val transparentWallpaper: Flow<TransparentWallpaperConfig>
   val lastOpenedJournalId: Flow<Long?>
   val journalLibraryViewMode: Flow<JournalLibraryViewMode>
@@ -46,11 +57,13 @@ interface PreferencesRepository {
     get() = flowOf(EditorWritingSurfaceConfig())
   val savedCustomTextColors: Flow<List<Int>>
     get() = flowOf(emptyList())
+  val inspireMeShuffleState: Flow<InspireMeShuffleState>
+    get() = flowOf(InspireMeShuffleState())
   val widgetDefaults: Flow<WidgetDefaultsConfig>
   val selectedAffirmationId: Flow<Long?>
 
   fun observeHomeViewMode(filter: NoteFilter): Flow<JournalLibraryViewMode> =
-    flowOf(JournalLibraryViewMode.LIST)
+    flowOf(JournalLibraryViewMode.GRID)
 
   suspend fun setThemeMode(mode: ThemeMode)
 
@@ -67,6 +80,10 @@ interface PreferencesRepository {
   suspend fun setRemindersEnabled(enabled: Boolean) {}
 
   suspend fun setAppFontFamily(fontFamily: AppFontFamily)
+
+  suspend fun setAppFontWeight(fontWeight: AppFontWeight) {}
+
+  suspend fun setLeafTypographyPreference(pref: com.example.ui.components.LeafTypographyPreference) {}
 
   suspend fun setTransparentWallpaper(filePath: String?, version: Long)
 
@@ -98,6 +115,18 @@ interface PreferencesRepository {
 
   suspend fun setSavedCustomTextColors(colors: List<Int>) {}
 
+  suspend fun setInspireMeShuffleState(state: InspireMeShuffleState) {}
+
+  suspend fun drawNextInspireMeAffirmation(
+    catalog: List<BuiltInAffirmation> = BuiltInAffirmationsCatalog.entries,
+    random: Random = Random.Default,
+  ): InspireMeDrawResult? =
+    InspireMeShuffleBag.drawNext(
+      catalog = catalog,
+      state = InspireMeShuffleState(),
+      random = random,
+    )
+
   suspend fun setWidgetDefaults(defaults: WidgetDefaultsConfig)
 
   suspend fun setSelectedAffirmationId(id: Long?)
@@ -118,6 +147,9 @@ class DefaultPreferencesRepository(private val dataStore: UserPreferencesDataSto
   override val personalDictionary: Flow<Set<String>> = dataStore.personalDictionary
   override val remindersEnabled: Flow<Boolean> = dataStore.remindersEnabled
   override val appFontFamily: Flow<AppFontFamily> = dataStore.appFontFamily
+  override val appFontWeight: Flow<AppFontWeight> = dataStore.appFontWeight
+  override val leafTypographyPreference: Flow<com.example.ui.components.LeafTypographyPreference> =
+    dataStore.leafTypographyPreference
   override val transparentWallpaper: Flow<TransparentWallpaperConfig> =
     dataStore.transparentWallpaper
   override val lastOpenedJournalId: Flow<Long?> = dataStore.lastOpenedJournalId
@@ -132,6 +164,7 @@ class DefaultPreferencesRepository(private val dataStore: UserPreferencesDataSto
   override val journalsWritingSurfaceConfig: Flow<EditorWritingSurfaceConfig> =
     dataStore.journalsWritingSurfaceConfig
   override val savedCustomTextColors: Flow<List<Int>> = dataStore.savedCustomTextColors
+  override val inspireMeShuffleState: Flow<InspireMeShuffleState> = dataStore.inspireMeShuffleState
   override val widgetDefaults: Flow<WidgetDefaultsConfig> = dataStore.widgetDefaults
   override val selectedAffirmationId: Flow<Long?> = dataStore.selectedAffirmationId
 
@@ -160,6 +193,13 @@ class DefaultPreferencesRepository(private val dataStore: UserPreferencesDataSto
 
   override suspend fun setAppFontFamily(fontFamily: AppFontFamily) =
     dataStore.setAppFontFamily(fontFamily)
+
+  override suspend fun setAppFontWeight(fontWeight: AppFontWeight) =
+    dataStore.setAppFontWeight(fontWeight)
+
+  override suspend fun setLeafTypographyPreference(
+    pref: com.example.ui.components.LeafTypographyPreference
+  ) = dataStore.setLeafTypographyPreference(pref)
 
   override suspend fun setTransparentWallpaper(filePath: String?, version: Long) =
     dataStore.setTransparentWallpaper(filePath, version)
@@ -202,6 +242,14 @@ class DefaultPreferencesRepository(private val dataStore: UserPreferencesDataSto
 
   override suspend fun setSavedCustomTextColors(colors: List<Int>) =
     dataStore.setSavedCustomTextColors(colors)
+
+  override suspend fun setInspireMeShuffleState(state: InspireMeShuffleState) =
+    dataStore.setInspireMeShuffleState(state)
+
+  override suspend fun drawNextInspireMeAffirmation(
+    catalog: List<BuiltInAffirmation>,
+    random: Random,
+  ): InspireMeDrawResult? = dataStore.drawNextInspireMeAffirmation(catalog = catalog, random = random)
 
   override suspend fun setWidgetDefaults(defaults: WidgetDefaultsConfig) =
     dataStore.setWidgetDefaults(defaults)

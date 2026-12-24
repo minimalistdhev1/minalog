@@ -516,9 +516,10 @@ fun NotesListScreen(
   pendingHeaderContrast?.let { (assetUri, recommendedArgb) ->
     CoverContrastPromptDialog(
       recommendedColorArgb = recommendedArgb,
-      onAccept = { acceptedArgb ->
+      onAccept = {
         pendingHeaderContrast = null
-        onSetAffirmationHeaderCover(assetUri, acceptedArgb)
+        onSetAffirmationHeaderCover(assetUri, affirmationScheduleConfig.headerTextColorArgb)
+        showHeaderTextColorDialog = true
       },
       onDecline = {
         pendingHeaderContrast = null

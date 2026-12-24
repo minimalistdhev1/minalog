@@ -39,6 +39,7 @@ class MainActivity : FragmentActivity() {
     setContent {
       val themeMode by container.themeManager.themeMode.collectAsStateWithLifecycle()
       val appFontFamily by container.themeManager.appFontFamily.collectAsStateWithLifecycle()
+      val appFontWeight by container.themeManager.appFontWeight.collectAsStateWithLifecycle()
       val appAccentPreset by container.themeManager.appAccentPreset.collectAsStateWithLifecycle()
       val appAccentCustomColorArgb by
         container.themeManager.appAccentCustomColorArgb.collectAsStateWithLifecycle()
@@ -62,6 +63,7 @@ class MainActivity : FragmentActivity() {
       MandMsTheme(
         themeMode = themeMode,
         appFontFamily = appFontFamily,
+        appFontWeight = appFontWeight,
         accentPreset = appAccentPreset,
         customAccentColorArgb = appAccentCustomColorArgb,
         notebookRimEnabled = notebookRimEnabled,

@@ -3,6 +3,7 @@ package com.example.ui.theme
 import com.example.data.local.JournalSpinePalette
 import com.example.data.preferences.AppAccentPreset
 import com.example.data.preferences.AppFontFamily
+import com.example.data.preferences.AppFontWeight
 import com.example.data.preferences.BindingMode
 import com.example.data.preferences.NotebookBindingConfig
 import com.example.data.preferences.ThemeMode
@@ -32,6 +33,9 @@ class ThemeManager(
 
   private val _appFontFamily = MutableStateFlow(loadInitialFont(ioDispatcher))
   val appFontFamily: StateFlow<AppFontFamily> = _appFontFamily.asStateFlow()
+
+  private val _appFontWeight = MutableStateFlow(loadInitialFontWeight(ioDispatcher))
+  val appFontWeight: StateFlow<AppFontWeight> = _appFontWeight.asStateFlow()
 
   private val _transparentWallpaper = MutableStateFlow(loadInitialWallpaper(ioDispatcher))
   val transparentWallpaper: StateFlow<TransparentWallpaperConfig> =
@@ -72,6 +76,13 @@ class ThemeManager(
         runBlocking(ioDispatcher) { preferencesRepository.appFontFamily.first() }
       }
       .getOrDefault(AppFontFamily.SERIF)
+  }
+
+  private fun loadInitialFontWeight(ioDispatcher: CoroutineDispatcher): AppFontWeight {
+    return runCatching {
+        runBlocking(ioDispatcher) { preferencesRepository.appFontWeight.first() }
+      }
+      .getOrDefault(AppFontWeight.REGULAR)
   }
 
   private fun loadInitialWallpaper(ioDispatcher: CoroutineDispatcher): TransparentWallpaperConfig {
@@ -123,6 +134,13 @@ class ThemeManager(
       _appFontFamily.value = fontFamily
     }
     return scope.launch { preferencesRepository.setAppFontFamily(fontFamily) }
+  }
+
+  fun selectAppFontWeight(fontWeight: AppFontWeight): Job {
+    if (_appFontWeight.value != fontWeight) {
+      _appFontWeight.value = fontWeight
+    }
+    return scope.launch { preferencesRepository.setAppFontWeight(fontWeight) }
   }
 
   fun selectAppAccentPreset(preset: AppAccentPreset): Job {

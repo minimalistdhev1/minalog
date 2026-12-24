@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">Minalog</string>
+    <string name="minalog_tagline">Your Personal Thought Space.</string>
     <string name="widget_name">Minalog Affirmation</string>
     <string name="widget_description">Displays your chosen daily affirmation or favourite note right on your home screen.</string>
     <string name="widget_default_affirmation">Breathe deeply. Today unfolds with quiet clarity and grace.</string>

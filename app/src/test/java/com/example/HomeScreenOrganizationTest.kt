@@ -349,7 +349,7 @@ class HomeScreenOrganizationTest {
         }
         container.preferencesRepository.setHomeSortOrder(HomeSortOrder.NEWEST_FIRST)
         NoteFilter.entries.forEach {
-          container.preferencesRepository.setHomeViewMode(it, JournalLibraryViewMode.LIST)
+          container.preferencesRepository.setHomeViewMode(it, JournalLibraryViewMode.GRID)
         }
       }
     }
@@ -566,7 +566,7 @@ class HomeScreenOrganizationTest {
         LocalImageStorageHelper.deleteNoteWallpaperFile(savedNoteWp)
         LocalImageStorageHelper.deleteJournalCoverFile(savedJournalCov)
         NoteFilter.entries.forEach {
-          container.preferencesRepository.setHomeViewMode(it, JournalLibraryViewMode.LIST)
+          container.preferencesRepository.setHomeViewMode(it, JournalLibraryViewMode.GRID)
         }
       }
       tempFiles.forEach { it.delete() }

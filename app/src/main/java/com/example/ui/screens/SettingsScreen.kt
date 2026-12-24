@@ -60,6 +60,7 @@ import com.example.backup.ExportFormat
 import com.example.backup.ExportableItem
 import com.example.data.preferences.AppAccentPreset
 import com.example.data.preferences.AppFontFamily
+import com.example.data.preferences.AppFontWeight
 import com.example.data.preferences.FontCategory
 import com.example.data.preferences.HomeSortOrder
 import com.example.data.preferences.JournalLibraryViewMode
@@ -99,6 +100,7 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
   themeMode: ThemeMode,
   appFontFamily: AppFontFamily,
+  appFontWeight: AppFontWeight = AppFontWeight.REGULAR,
   appAccentPreset: AppAccentPreset = AppAccentPreset.FOREST_GREEN,
   appAccentCustomColorArgb: Int = AppAccentPreset.FOREST_GREEN.primaryLightArgb,
   randomizeThemeOnLaunch: Boolean = false,
@@ -122,6 +124,7 @@ fun SettingsScreen(
   protectedOverviews: List<ProtectedItemOverview> = emptyList(),
   onThemeModeSelected: (ThemeMode) -> Unit,
   onAppFontFamilySelected: (AppFontFamily) -> Unit,
+  onAppFontWeightSelected: (AppFontWeight) -> Unit = {},
   onAppAccentPresetSelected: (AppAccentPreset) -> Unit = {},
   onCustomAccentColorChanged: (Int) -> Unit = {},
   onRandomizeTheme: () -> Unit = {},
@@ -461,9 +464,11 @@ fun SettingsScreen(
               fontsTabContent(
                 context = context,
                 appFontFamily = appFontFamily,
+                appFontWeight = appFontWeight,
                 selectedAppFontCategory = selectedFontCategory,
                 onSelectAppFontCategory = { selectedFontCategory = it },
                 onAppFontFamilySelected = onAppFontFamilySelected,
+                onAppFontWeightSelected = onAppFontWeightSelected,
                 widgetDefaults = widgetDefaults,
                 selectedWidgetFontCategory = selectedWidgetFontCategory,
                 onSelectWidgetFontCategory = { selectedWidgetFontCategory = it },

@@ -205,9 +205,9 @@ fun AffirmationsScreen(
   pendingContrastAdjustment?.let { (noteId, recommendedArgb) ->
     CoverContrastPromptDialog(
       recommendedColorArgb = recommendedArgb,
-      onAccept = { color ->
+      onAccept = {
         pendingContrastAdjustment = null
-        onUpdateAffirmationTextColor(noteId, color)
+        textColorTargetNote = uiState.affirmations.firstOrNull { it.id == noteId }
       },
       onDecline = { pendingContrastAdjustment = null },
     )
@@ -458,6 +458,24 @@ fun AffirmationsScreen(
                     label = { Text(InspirationCategory.MOTIVATIONAL_NOTES.label) },
                     modifier = Modifier.testTag("inspiration_category_motivational"),
                   )
+                }
+
+                val topicCategoryTitle = uiState.randomSuggestionCategoryTitle
+                if (!isMotivational && !topicCategoryTitle.isNullOrBlank()) {
+                  Spacer(modifier = Modifier.height(6.dp))
+                  Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f),
+                  ) {
+                    Text(
+                      text = topicCategoryTitle,
+                      style = MaterialTheme.typography.labelMedium,
+                      color = MaterialTheme.colorScheme.onSecondaryContainer,
+                      modifier =
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                          .testTag("inspiration_topic_category"),
+                    )
+                  }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))

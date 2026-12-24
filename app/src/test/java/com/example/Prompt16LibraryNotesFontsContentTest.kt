@@ -252,9 +252,19 @@ class Prompt16LibraryNotesFontsContentTest {
           .getOrThrow()
       }
 
-    composeRule.waitUntil(5_000) {
-      composeRule.onAllNodesWithTag("home_list_content").fetchSemanticsNodes().isNotEmpty()
+    runBlocking {
+      container.preferencesRepository.setHomeViewMode(NoteFilter.ALL, JournalLibraryViewMode.LIST)
     }
+    val listDeadline = System.currentTimeMillis() + 5_000L
+    while (
+      composeRule.onAllNodesWithTag("home_list_content").fetchSemanticsNodes().isEmpty() &&
+        System.currentTimeMillis() < listDeadline
+    ) {
+      composeRule.mainClock.advanceTimeBy(50)
+      shadowOf(Looper.getMainLooper()).idle()
+      Thread.sleep(20)
+    }
+    composeRule.waitForIdle()
     composeRule
       .onNodeWithTag("home_list_content")
       .performScrollToNode(hasTestTag("note_card_$noteId"))

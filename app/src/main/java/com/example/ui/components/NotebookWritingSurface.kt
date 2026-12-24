@@ -3,9 +3,12 @@ package com.example.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -19,6 +22,39 @@ import androidx.compose.ui.unit.dp
 import com.example.data.preferences.EditorWritingSurfaceConfig
 import com.example.data.preferences.RuledPaperStyle
 import kotlin.math.ceil
+
+/**
+ * Exact geometric clearances matching [drawEditorBindingRailsAndHoles] so user writing, cursor,
+ * wrapped paragraphs, and scrolled lines remain strictly separated from binding rings, holes,
+ * and outer page edges at all font sizes.
+ */
+object BindingSafeInsets {
+  /** Outer bottom edge of top rings + collar (~22.dp + 8.2.dp = 30.2.dp). */
+  val TOP_BINDING_EXTENT: Dp = 31.dp
+
+  /** Distance from container bottom edge to top of bottom rings + collar (~22.dp + 8.2.dp = 30.2.dp). */
+  val BOTTOM_BINDING_EXTENT: Dp = 31.dp
+
+  /** Outer right edge of left vertical binding rail (10.dp + 6.dp). */
+  val LEFT_RAIL_EXTENT: Dp = 16.dp
+
+  /** Outer left edge distance of wide-screen right balance ring from page edge (13.dp + 4.2.dp). */
+  val RIGHT_RING_EXTENT: Dp = 18.dp
+
+  /** Safe non-scrolling writing viewport insets when ring binding is enabled. */
+  val VIEWPORT_START: Dp = 30.dp
+  val VIEWPORT_END: Dp = 24.dp
+  val VIEWPORT_TOP: Dp = 44.dp
+  val VIEWPORT_BOTTOM: Dp = 44.dp
+
+  fun viewportPaddingValues(): PaddingValues =
+    PaddingValues(
+      start = VIEWPORT_START,
+      end = VIEWPORT_END,
+      top = VIEWPORT_TOP,
+      bottom = VIEWPORT_BOTTOM,
+    )
+}
 
 /**
  * Decorative binding rails & cutout holes layer for Notes and Journals editors.
@@ -284,22 +320,40 @@ fun DrawScope.drawAlignedRuledPaperGuidelines(
 }
 
 /**
- * Convenience container that guarantees decorative binding rails/holes are ALWAYS rendered
- * behind foreground editor content (never obscuring text).
+ * Convenience container that guarantees:
+ * 1) Optional [backgroundContent] renders behind the rings.
+ * 2) Decorative binding rails/holes render strictly BEHIND foreground editor content.
+ * 3) When [config.bindingEnabled] is true, [content] lives inside a clipped viewport box inset by
+ *    [BindingSafeInsets.viewportPaddingValues] so scrolled or wrapped text at any font size can
+ *    never intersect the metal rings, circular holes, or outer page edge.
  */
 @Composable
 fun NotebookWritingSurfaceContainer(
   config: EditorWritingSurfaceConfig,
   modifier: Modifier = Modifier,
+  backgroundContent: @Composable BoxScope.() -> Unit = {},
   content: @Composable BoxScope.() -> Unit,
 ) {
   Box(modifier = modifier) {
+    backgroundContent()
     EditorBindingDecorationLayer(
       enabled = config.bindingEnabled,
       bindingColorArgb = config.bindingColorArgb,
       modifier = Modifier.matchParentSize(),
     )
-    content()
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .let { base ->
+            if (config.bindingEnabled) {
+              base.padding(BindingSafeInsets.viewportPaddingValues()).clipToBounds()
+            } else {
+              base
+            }
+          }
+          .testTag("writing_safe_viewport"),
+      content = content,
+    )
   }
 }
 

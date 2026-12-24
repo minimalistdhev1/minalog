@@ -61,6 +61,30 @@ enum class WidgetFontWeight(val label: String) {
   }
 }
 
+enum class AppFontWeight(val label: String, val weightValue: Int) {
+  LIGHT("Light", 300),
+  REGULAR("Regular", 400),
+  MEDIUM("Medium", 500),
+  SEMI_BOLD("SemiBold", 600),
+  BOLD("Bold", 700);
+
+  fun toComposeFontWeight(): androidx.compose.ui.text.font.FontWeight =
+    androidx.compose.ui.text.font.FontWeight(weightValue)
+
+  val sliderIndex: Float
+    get() = ordinal.toFloat()
+
+  companion object {
+    fun fromStoredName(raw: String?): AppFontWeight =
+      entries.firstOrNull { it.name == raw } ?: REGULAR
+
+    fun fromSliderIndex(value: Float): AppFontWeight {
+      val idx = value.toInt().coerceIn(0, entries.lastIndex)
+      return entries[idx]
+    }
+  }
+}
+
 enum class WidgetFontFamily(val appFont: AppFontFamily) {
   SERIF(AppFontFamily.SERIF),
   SANS_SERIF(AppFontFamily.SANS_SERIF),

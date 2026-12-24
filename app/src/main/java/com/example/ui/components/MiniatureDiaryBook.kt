@@ -8,20 +8,27 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
@@ -67,6 +74,138 @@ const val LOCKED_COVER_OVERLAY_ALPHA: Float = 0.12f
 const val BINDING_INSET_FRACTION: Float = 0.12f
 const val BINDING_START_Y_FRACTION: Float = 0.30f
 const val BINDING_END_Y_FRACTION: Float = 0.85f
+
+/**
+ * Computes the exact horizontal safe start clearance (in pixels) required so rendered text,
+ * badges, and preview content never touch or clip into the spiral binding wire, cutout hole,
+ * bevel rim, or outer left edge at any card size or screen density.
+ */
+fun computeMiniatureBindingStartInsetPx(
+  widthPx: Float,
+  showRim: Boolean,
+  density: Float = 1f,
+): Float {
+  if (!showRim || widthPx <= 0f) return (8f * density).coerceAtLeast(0f)
+  val insetX = widthPx * BINDING_INSET_FRACTION
+  val holeRadius = (widthPx * 0.036f).coerceIn(2.0f, 6.2f)
+  // Bevel rim extends to holeRadius * 1.18f + 0.16f * holeRadius (~1.34f); add generous paper clearance.
+  val bevelOuterRight = insetX + holeRadius * 1.45f
+  val visualClearance = (6f * density).coerceAtLeast(4f)
+  return bevelOuterRight + visualClearance
+}
+
+/**
+ * Shared safe viewport for home-screen miniature diary cards (Notes, Journals, Affirmations).
+ * Measures available card bounds dynamically and constrains foreground content strictly inside
+ * the usable page area away from spiral rings, punched holes, and outer cover edges.
+ */
+@Composable
+fun MiniatureDiaryContentArea(
+  modifier: Modifier = Modifier,
+  showRim: Boolean = LocalNotebookRimEnabled.current,
+  topPadding: Dp = 10.dp,
+  endPadding: Dp = 10.dp,
+  bottomPadding: Dp = 10.dp,
+  contentAlignment: Alignment = Alignment.TopStart,
+  content: @Composable BoxScope.() -> Unit,
+) {
+  val density = LocalDensity.current
+  BoxWithConstraints(
+    modifier = modifier.fillMaxSize(),
+    contentAlignment = contentAlignment,
+  ) {
+    val widthPx = with(density) { maxWidth.toPx() }
+    val startPx = computeMiniatureBindingStartInsetPx(widthPx, showRim, density.density)
+    val startDp =
+      with(density) { startPx.toDp() }
+        .coerceAtMost((maxWidth * 0.36f).coerceAtLeast(0.dp))
+    val safeEnd = endPadding.coerceAtMost((maxWidth * 0.14f).coerceAtLeast(0.dp))
+    val safeTop = topPadding.coerceAtMost((maxHeight * 0.14f).coerceAtLeast(0.dp))
+    val safeBottom = bottomPadding.coerceAtMost((maxHeight * 0.14f).coerceAtLeast(0.dp))
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .padding(start = startDp, top = safeTop, end = safeEnd, bottom = safeBottom)
+          .clipToBounds(),
+      contentAlignment = contentAlignment,
+      content = content,
+    )
+  }
+}
+
+data class FrostedGlassColors(
+  val containerColor: Color,
+  val borderColor: Color,
+  val contentColor: Color,
+)
+
+/**
+ * Translucent frosted-glass styling for subtle home-screen card labels and badges
+ * so cover artwork shows through while maintaining crisp readability.
+ */
+fun frostedGlassBadgeColors(isDarkBackground: Boolean): FrostedGlassColors =
+  if (isDarkBackground) {
+    FrostedGlassColors(
+      containerColor = Color.Black.copy(alpha = 0.26f),
+      borderColor = Color.White.copy(alpha = 0.20f),
+      contentColor = Color.White.copy(alpha = 0.90f),
+    )
+  } else {
+    FrostedGlassColors(
+      containerColor = Color.White.copy(alpha = 0.34f),
+      borderColor = Color.White.copy(alpha = 0.46f),
+      contentColor = Color(0xFF1A1C19).copy(alpha = 0.86f),
+    )
+  }
+
+/** Compact frosted-glass pill label used for Note, Journal, Affirmation, and Protected tags. */
+@Composable
+fun FrostedCardLabel(
+  text: String,
+  isDarkBackground: Boolean,
+  modifier: Modifier = Modifier,
+  icon: ImageVector? = null,
+  labelModifier: Modifier = Modifier,
+) {
+  val palette = frostedGlassBadgeColors(isDarkBackground)
+  Surface(
+    shape = RoundedCornerShape(7.dp),
+    color = palette.containerColor,
+    border = BorderStroke(0.6.dp, palette.borderColor),
+    tonalElevation = 0.dp,
+    shadowElevation = 0.dp,
+    modifier = modifier,
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      if (icon != null) {
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          modifier = Modifier.size(10.dp),
+          tint = palette.contentColor,
+        )
+        Spacer(modifier = Modifier.width(3.dp))
+      }
+      Text(
+        text = text,
+        style =
+          MaterialTheme.typography.labelSmall.copy(
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            letterSpacing = 0.35.sp,
+            fontWeight = FontWeight.Medium,
+          ),
+        color = palette.contentColor,
+        maxLines = 1,
+        softWrap = false,
+        modifier = labelModifier,
+      )
+    }
+  }
+}
 
 /** Resolves the wire colour to draw on a spiral binding given global binding preferences and cover colour. */
 fun resolveEffectiveBindingColor(
@@ -329,7 +468,16 @@ fun LockedNotebookOverlay(
         else scaled
       }
     val computedFontSize = scaledSp.sp
-    val bindingShift = if (rimEnabled) maxWidth * (BINDING_INSET_FRACTION * 0.75f) else 0.dp
+    val density = LocalDensity.current
+    val widthPx = with(density) { maxWidth.toPx() }
+    val bindingShift =
+      if (rimEnabled) {
+        with(density) {
+          computeMiniatureBindingStartInsetPx(widthPx, true, density.density).toDp()
+        }.coerceAtMost((maxWidth * 0.34f).coerceAtLeast(0.dp))
+      } else {
+        0.dp
+      }
     val verticalPadding = (maxHeight * 0.08f).coerceIn(2.dp, 16.dp)
 
     Box(
