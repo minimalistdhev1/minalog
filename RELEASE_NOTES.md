@@ -70,6 +70,6 @@ Minalog 3.0.2 brings together the complete curated stationery experience, daily 
 ---
 
 ## Checksums & Release Assets
-When published via the included GitHub Actions workflow (`.github/workflows/android-release.yml`), each release automatically attaches:
+When published via the included GitHub Actions workflow (`.github/workflows/build-minalog.yml`), each release automatically attaches:
 - The installable APK (`minalog-<version>-release.apk` when signing secrets are configured, or `minalog-<version>-debug.apk` otherwise).
 - A matching `.sha256` checksum file so you can verify download integrity.

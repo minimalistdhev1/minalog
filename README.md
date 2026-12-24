@@ -80,8 +80,11 @@ KEY_PASSWORD=your_key_password \
 ```
 Output: `app/build/outputs/apk/release/app-release.apk`
 
-### Automated GitHub Releases (GitHub Actions)
-This repository includes `.github/workflows/android-release.yml`, which automatically runs tests, builds the APK, generates a SHA-256 checksum, and publishes a downloadable **GitHub Release** using `RELEASE_NOTES.md` as the release description.
+### Automated Builds & Releases (GitHub Actions)
+This repository includes `.github/workflows/build-minalog.yml` (**Build Minalog**), which automatically runs tests, builds the APK, generates a SHA-256 checksum, writes a build summary, and uploads downloadable artifacts on every:
+- **Push to `main`** and **Pull Request targeting `main`** (safe debug APK with short commit SHA in the filename; no release secrets exposed)
+- **Version tag push (`v*`)** (publishes a **GitHub Release** using `RELEASE_NOTES.md`)
+- **Manual run** via **Actions → Build Minalog → Run workflow** (optional toggles for tests and publishing a Release)
 
 #### Option A: Quick Installable Debug Release (no setup required)
 Push a version tag matching `v*`:
@@ -89,7 +92,7 @@ Push a version tag matching `v*`:
 git tag v3.0.2
 git push origin v3.0.2
 ```
-Or open the **Actions** tab on GitHub → **Build & Release Android APK** → **Run workflow**.  
+Or open the **Actions** tab on GitHub → **Build Minalog** → **Run workflow** (enable **Publish a GitHub Release** to attach it to a release).  
 When release signing secrets are not set, the workflow automatically builds `minalog-3.0.2-debug.apk` so users can download and sideload immediately.
 
 #### Option B: Signed Release APK (recommended for public distribution)
@@ -98,7 +101,7 @@ Encode your upload keystore (alias `upload`) as base64 and add these three secre
 2. `STORE_PASSWORD` — keystore password
 3. `KEY_PASSWORD` — key password for alias `upload`
 
-With those secrets configured, tagging `v3.0.2` (or running the workflow manually) builds and attaches `minalog-3.0.2-release.apk` signed with your release key, and deletes the temporary keystore file after the build finishes.
+With those secrets configured, non-PR builds (including `v3.0.2` tags and manual release runs) build and attach `minalog-3.0.2-release.apk` signed with your release key, and delete the temporary keystore file after the build finishes.
 
 ### Verification Scope
 - Builds and tests are verified in a headless container via `:app:assembleDebug` and local JVM/Robolectric test suites.
