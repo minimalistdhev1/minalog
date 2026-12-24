@@ -22,7 +22,7 @@ on:
         default: false
         type: boolean
       run_tests:
-        description: "Run JVM & Robolectric unit tests before building APK"
+        description: "Run JVM & Robolectric unit tests"
         required: false
         default: true
         type: boolean
@@ -36,8 +36,9 @@ concurrency:
 
 jobs:
   build:
-    name: Test, Build APK & Release
+    name: Build APK & Run Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -51,9 +52,42 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Cache Robolectric Android runtime JARs
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-${{ runner.os }}-
 
       - name: Ensure Gradle wrapper is executable
         run: chmod +x gradlew
+
+      - name: Accept Android SDK licenses & ensure SDK 36/36.1 ready
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          SDKMANAGER=""
+          if [ -n "$SDK_ROOT" ] && [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          elif command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            AVAILABLE="$("$SDKMANAGER" --list 2>/dev/null || true)"
+            for pkg in "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" "build-tools;36.1.0"; do
+              if printf '%s\n' "$AVAILABLE" | grep -Fq " ${pkg} "; then
+                echo "Ensuring Android SDK package: $pkg"
+                "$SDKMANAGER" "$pkg" || true
+              fi
+            done
+          else
+            echo "sdkmanager not found; relying on AGP automatic SDK resolution."
+          fi
 
       - name: Prepare debug keystore (used for debug builds and fallback)
         run: |
@@ -61,7 +95,7 @@ jobs:
             if [ -f debug.keystore.base64 ]; then
               tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
             else
-              keytool -genkeypair -v \
+              keytool -genkeypair -noprompt \
                 -keystore debug.keystore \
                 -storepass android \
                 -alias androiddebugkey \
@@ -72,6 +106,7 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
             fi
           fi
+          test -s debug.keystore
 
       - name: Determine build metadata and version
         id: meta
@@ -112,20 +147,7 @@ jobs:
           echo "artifact_version=$ARTIFACT_VERSION" >> "$GITHUB_OUTPUT"
           echo "gradle_version=$GRADLE_VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Run unit & Robolectric tests
-        if: github.event_name != 'workflow_dispatch' || inputs.run_tests == true
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
-
-      - name: Upload unit test report on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: minalog-test-reports-${{ steps.meta.outputs.artifact_version }}
-          path: app/build/reports/tests/testDebugUnitTest/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Detect release signing secrets
+      - name: Detect and validate release signing secrets
         id: signing
         if: github.event_name != 'pull_request'
         env:
@@ -134,23 +156,33 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "signed=true" >> "$GITHUB_OUTPUT"
+            TMP_KS="${{ runner.temp }}/my-upload-key.jks"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$TMP_KS"
+            if keytool -list -keystore "$TMP_KS" -storepass "$STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
+              echo "signed=true" >> "$GITHUB_OUTPUT"
+            else
+              rm -f "$TMP_KS"
+              echo "::error::Release signing secrets are set, but KEYSTORE_BASE64/STORE_PASSWORD/alias 'upload' failed validation."
+              exit 1
+            fi
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "No complete release signing secrets configured — building installable debug APK."
           fi
 
       - name: Build signed release APK
         id: release_build
         if: github.event_name != 'pull_request' && steps.signing.outputs.signed == 'true'
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          KEYSTORE_PATH="${{ runner.temp }}/my-upload-key.jks"
-          printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_PATH"
-          export KEYSTORE_PATH
-          ./gradlew :app:assembleRelease --no-daemon
+          export KEYSTORE_PATH="${{ runner.temp }}/my-upload-key.jks"
+          timeout 12m ./gradlew :app:assembleRelease \
+            --no-daemon \
+            --stacktrace \
+            -Dorg.gradle.workers.max=2 \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
           mkdir -p dist
           OUT_NAME="minalog-${{ steps.meta.outputs.version }}-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "dist/$OUT_NAME"
@@ -170,7 +202,11 @@ jobs:
         id: debug_build
         if: github.event_name == 'pull_request' || steps.signing.outputs.signed != 'true'
         run: |
-          ./gradlew :app:assembleDebug --no-daemon
+          timeout 12m ./gradlew :app:assembleDebug \
+            --no-daemon \
+            --stacktrace \
+            -Dorg.gradle.workers.max=2 \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
           mkdir -p dist
           OUT_NAME="minalog-${{ steps.meta.outputs.version }}-debug.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "dist/$OUT_NAME"
@@ -182,34 +218,8 @@ jobs:
           echo "apk_sha256=$APK_SHA256" >> "$GITHUB_OUTPUT"
           echo "build_type=Debug (Sideload)" >> "$GITHUB_OUTPUT"
 
-      - name: Write build summary
-        env:
-          BUILD_TYPE: ${{ steps.release_build.outputs.build_type || steps.debug_build.outputs.build_type }}
-          APK_NAME: ${{ steps.release_build.outputs.apk_name || steps.debug_build.outputs.apk_name }}
-          APK_SIZE: ${{ steps.release_build.outputs.apk_size || steps.debug_build.outputs.apk_size }}
-          APK_SHA256: ${{ steps.release_build.outputs.apk_sha256 || steps.debug_build.outputs.apk_sha256 }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          SHOULD_RELEASE: ${{ steps.meta.outputs.should_release }}
-        run: |
-          {
-            echo "## Minalog Build Summary"
-            echo ""
-            echo "| Field | Value |"
-            echo "| :--- | :--- |"
-            echo "| Version | \`${VERSION}\` |"
-            echo "| Build Type | ${BUILD_TYPE} |"
-            echo "| Trigger | \`${{ github.event_name }}\` (\`${{ github.ref_name }}\`) |"
-            echo "| APK File | \`${APK_NAME}\` (${APK_SIZE}) |"
-            echo "| SHA-256 | \`${APK_SHA256}\` |"
-            if [ "$SHOULD_RELEASE" = "true" ]; then
-              echo "| GitHub Release | Published to \`${TAG}\` |"
-            else
-              echo "| GitHub Release | Skipped (download APK from Artifacts below) |"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
       - name: Upload APK workflow artifact
+        if: steps.release_build.outcome == 'success' || steps.debug_build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: minalog-${{ steps.meta.outputs.artifact_version }}-apk
@@ -217,8 +227,118 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Run unit & Robolectric tests (isolated, larger heap, 15m timeout)
+        id: unit_tests
+        if: (steps.release_build.outcome == 'success' || steps.debug_build.outcome == 'success') && (github.event_name != 'workflow_dispatch' || inputs.run_tests == true)
+        run: |
+          set +e
+          timeout 15m ./gradlew :app:testDebugUnitTest \
+            --no-daemon \
+            --stacktrace \
+            --init-script .github/ci-test.init.gradle.kts \
+            -Dorg.gradle.workers.max=2 \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          TEST_EXIT=$?
+          if [ "$TEST_EXIT" -eq 124 ]; then
+            echo "::error::Unit tests timed out after 15 minutes."
+          fi
+          exit "$TEST_EXIT"
+
+      - name: Upload unit test reports & XML results
+        if: always() && (github.event_name != 'workflow_dispatch' || inputs.run_tests == true)
+        uses: actions/upload-artifact@v4
+        with:
+          name: minalog-test-reports-${{ steps.meta.outputs.artifact_version }}
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Write build & test summary
+        if: always()
+        env:
+          BUILD_TYPE: ${{ steps.release_build.outputs.build_type || steps.debug_build.outputs.build_type || 'Not built' }}
+          APK_NAME: ${{ steps.release_build.outputs.apk_name || steps.debug_build.outputs.apk_name || 'N/A' }}
+          APK_SIZE: ${{ steps.release_build.outputs.apk_size || steps.debug_build.outputs.apk_size || 'N/A' }}
+          APK_SHA256: ${{ steps.release_build.outputs.apk_sha256 || steps.debug_build.outputs.apk_sha256 || 'N/A' }}
+          VERSION: ${{ steps.meta.outputs.version || 'unknown' }}
+          TAG: ${{ steps.meta.outputs.tag || 'N/A' }}
+          SHOULD_RELEASE: ${{ steps.meta.outputs.should_release || 'false' }}
+          TEST_OUTCOME: ${{ steps.unit_tests.outcome || 'skipped' }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          lines = [
+              "## Minalog Build Summary",
+              "",
+              "| Field | Value |",
+              "| :--- | :--- |",
+              f"| Version | `{os.environ['VERSION']}` |",
+              f"| Build Type | {os.environ['BUILD_TYPE']} |",
+              f"| Trigger | `{os.environ['EVENT_NAME']}` (`{os.environ['REF_NAME']}`) |",
+              f"| APK File | `{os.environ['APK_NAME']}` ({os.environ['APK_SIZE']}) |",
+              f"| SHA-256 | `{os.environ['APK_SHA256']}` |",
+              f"| Unit Tests | `{os.environ['TEST_OUTCOME']}` |",
+          ]
+
+          if os.environ.get("SHOULD_RELEASE") == "true" and os.environ.get("TEST_OUTCOME") in ("success", "skipped"):
+              lines.append(f"| GitHub Release | Target `{os.environ['TAG']}` |")
+          else:
+              lines.append("| GitHub Release | Skipped (APK available in Artifacts if build succeeded) |")
+
+          xml_files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"))
+          if xml_files:
+              total = failures = errors = skipped = 0
+              failed_cases = []
+              for xf in xml_files:
+                  try:
+                      root = ET.parse(xf).getroot()
+                  except Exception as exc:
+                      failed_cases.append((xf, "XML parse error", str(exc)))
+                      continue
+                  total += int(root.attrib.get("tests", 0))
+                  failures += int(root.attrib.get("failures", 0))
+                  errors += int(root.attrib.get("errors", 0))
+                  skipped += int(root.attrib.get("skipped", 0))
+                  for tc in root.findall("testcase"):
+                      bad = tc.find("failure")
+                      if bad is None:
+                          bad = tc.find("error")
+                      if bad is not None:
+                          msg = (bad.attrib.get("message") or (bad.text or "").strip().splitlines()[0:1] or ["Failure"])
+                          if isinstance(msg, list):
+                              msg = msg[0] if msg else "Failure"
+                          failed_cases.append((tc.attrib.get("classname", "?"), tc.attrib.get("name", "?"), str(msg)[:240]))
+
+              passed = max(0, total - failures - errors - skipped)
+              lines += [
+                  "",
+                  "### Unit Test Results",
+                  f"- **Total:** {total} • **Passed:** {passed} • **Failed:** {failures + errors} • **Skipped:** {skipped}",
+              ]
+              if failed_cases:
+                  lines.append("")
+                  lines.append("#### Failed Tests")
+                  for cls, name, msg in failed_cases[:25]:
+                      lines.append(f"- `{cls}.{name}`: {msg}")
+                  if len(failed_cases) > 25:
+                      lines.append(f"- ...and {len(failed_cases) - 25} more (download the test report artifact).")
+
+          text = "\n".join(lines) + "\n"
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(text)
+          else:
+              print(text)
+          PY
+
       - name: Publish GitHub Release
-        if: steps.meta.outputs.should_release == 'true' && github.event_name != 'pull_request'
+        if: success() && steps.meta.outputs.should_release == 'true' && github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
