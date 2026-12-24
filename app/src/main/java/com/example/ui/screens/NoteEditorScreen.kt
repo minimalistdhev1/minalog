@@ -103,6 +103,7 @@ import com.example.ui.journal.AndroidSystemSpellCheckerClient
 import com.example.ui.journal.AndroidWritingLocaleProvider
 import com.example.ui.journal.AutoCapitalizeHelper
 import com.example.ui.journal.AutoListFormatter
+import com.example.ui.journal.EditorTextFieldState
 import com.example.ui.journal.JournalFeedbackTextField
 import com.example.ui.journal.JournalWritingFeedbackEngine
 import com.example.ui.journal.JournalWritingSuggestionsBar
@@ -241,7 +242,6 @@ fun NoteEditorScreen(
     onDispose { ownedFeedbackEngine?.close() }
   }
 
-  val editorIdentity = uiState.noteId ?: -1L
   var isTitleFocused by remember { mutableStateOf(false) }
   var isContentFocused by remember { mutableStateOf(false) }
   val isEditingActive =
@@ -250,18 +250,30 @@ fun NoteEditorScreen(
       (!uiState.isProtected || uiState.isUnlocked)
 
   val contentFocusRequester = remember { FocusRequester() }
-  var didAutoFocusNewNote by remember(editorIdentity) { mutableStateOf(false) }
+  var didAutoFocusNewNote by remember { mutableStateOf(false) }
 
-  var titleFieldValue by
-    remember(editorIdentity, uiState.isUnlocked, uiState.isLoaded) {
-      mutableStateOf(TextFieldValue(text = uiState.title))
+  val titleState =
+    remember {
+      EditorTextFieldState(
+        initialText = uiState.title,
+        initialDocumentKey = uiState.noteId,
+        initialLoaded = uiState.isLoaded,
+        initialUnlocked = uiState.isUnlocked,
+      )
     }
-  var contentFieldValue by
-    remember(editorIdentity, uiState.isUnlocked, uiState.isLoaded) {
-      mutableStateOf(TextFieldValue(text = uiState.content))
+  val contentState =
+    remember {
+      EditorTextFieldState(
+        initialText = uiState.content,
+        initialDocumentKey = uiState.noteId,
+        initialLoaded = uiState.isLoaded,
+        initialUnlocked = uiState.isUnlocked,
+      )
     }
+  val titleFieldValue = titleState.value
+  val contentFieldValue = contentState.value
 
-  LaunchedEffect(editorIdentity, uiState.isLoaded, uiState.isProtected, uiState.isUnlocked) {
+  LaunchedEffect(uiState.isLoaded, uiState.isProtected, uiState.isUnlocked) {
     if (!didAutoFocusNewNote &&
       uiState.isLoaded &&
       uiState.noteId == null &&
@@ -277,25 +289,30 @@ fun NoteEditorScreen(
     }
   }
 
-  // Only sync from ViewModel when unfocused to prevent async echoes from jumping the cursor back.
-  LaunchedEffect(editorIdentity, uiState.isUnlocked, uiState.isLoaded, uiState.title, isTitleFocused) {
-    if (!isTitleFocused && uiState.title != titleFieldValue.text) {
-      val clampedStart = titleFieldValue.selection.start.coerceIn(0, uiState.title.length)
-      val clampedEnd = titleFieldValue.selection.end.coerceIn(0, uiState.title.length)
-      titleFieldValue = TextFieldValue(text = uiState.title, selection = TextRange(clampedStart, clampedEnd))
-    }
+  // Reconcile external ViewModel state without resetting cursor on autosave ID assignment
+  // (null -> newId) or letting stale async echoes overwrite active typing / IME composition.
+  LaunchedEffect(uiState.noteId, uiState.isUnlocked, uiState.isLoaded, uiState.title, isTitleFocused) {
+    titleState.syncFromExternal(
+      documentKey = uiState.noteId,
+      isLoaded = uiState.isLoaded,
+      isUnlocked = uiState.isUnlocked,
+      externalText = uiState.title,
+      isFocused = isTitleFocused,
+    )
   }
 
-  LaunchedEffect(editorIdentity, uiState.isUnlocked, uiState.isLoaded, uiState.content, isContentFocused) {
-    if (!isContentFocused && uiState.content != contentFieldValue.text) {
-      val clampedStart = contentFieldValue.selection.start.coerceIn(0, uiState.content.length)
-      val clampedEnd = contentFieldValue.selection.end.coerceIn(0, uiState.content.length)
-      contentFieldValue = TextFieldValue(text = uiState.content, selection = TextRange(clampedStart, clampedEnd))
-    }
+  LaunchedEffect(uiState.noteId, uiState.isUnlocked, uiState.isLoaded, uiState.content, isContentFocused) {
+    contentState.syncFromExternal(
+      documentKey = uiState.noteId,
+      isLoaded = uiState.isLoaded,
+      isUnlocked = uiState.isUnlocked,
+      externalText = uiState.content,
+      isFocused = isContentFocused,
+    )
   }
 
-  var titleFeedbackSpans by remember(editorIdentity) { mutableStateOf<List<WritingIssueSpan>>(emptyList()) }
-  var contentFeedbackSpans by remember(editorIdentity) { mutableStateOf<List<WritingIssueSpan>>(emptyList()) }
+  var titleFeedbackSpans by remember { mutableStateOf<List<WritingIssueSpan>>(emptyList()) }
+  var contentFeedbackSpans by remember { mutableStateOf<List<WritingIssueSpan>>(emptyList()) }
   var ignoredWords by remember { mutableStateOf<Set<String>>(emptySet()) }
   var dismissedIssueKey by remember { mutableStateOf<String?>(null) }
 
@@ -1242,26 +1259,26 @@ fun NoteEditorScreen(
             issue = issue,
             onSelectSuggestion = { replacement ->
               if (isTitleIssue) {
-                val current = titleFieldValue.text
-                if (issue.start >= 0 &&
-                  issue.end <= current.length &&
-                  current.substring(issue.start, issue.end) == issue.originalText
-                ) {
-                  val updated = current.replaceRange(issue.start, issue.end, replacement)
-                  val cursorPos = issue.start + replacement.length
-                  titleFieldValue = TextFieldValue(text = updated, selection = TextRange(cursorPos))
+                val updated =
+                  titleState.applySuggestionReplacement(
+                    start = issue.start,
+                    end = issue.end,
+                    expectedOriginal = issue.originalText,
+                    replacement = replacement,
+                  )
+                if (updated != null) {
                   dismissedIssueKey = null
                   onTitleChange(updated)
                 }
               } else {
-                val current = contentFieldValue.text
-                if (issue.start >= 0 &&
-                  issue.end <= current.length &&
-                  current.substring(issue.start, issue.end) == issue.originalText
-                ) {
-                  val updated = current.replaceRange(issue.start, issue.end, replacement)
-                  val cursorPos = issue.start + replacement.length
-                  contentFieldValue = TextFieldValue(text = updated, selection = TextRange(cursorPos))
+                val updated =
+                  contentState.applySuggestionReplacement(
+                    start = issue.start,
+                    end = issue.end,
+                    expectedOriginal = issue.originalText,
+                    replacement = replacement,
+                  )
+                if (updated != null) {
                   dismissedIssueKey = null
                   onContentChange(updated)
                 }
@@ -1407,15 +1424,14 @@ fun NoteEditorScreen(
         JournalFeedbackTextField(
           value = titleFieldValue,
           onValueChange = { next ->
+            val prev = titleState.latestValue
             val processed =
-              if (next.composition == null && next.text != titleFieldValue.text) {
+              if (next.composition == null && next.text != prev.text) {
                 AutoCapitalizeHelper.applyStandaloneIOnDelimiter(next) ?: next
               } else {
                 next
               }
-            val textChanged = processed.text != titleFieldValue.text
-            titleFieldValue = processed
-            if (textChanged) {
+            if (titleState.applyLocalEdit(processed)) {
               dismissedIssueKey = null
               onTitleChange(processed.text)
             }
@@ -1463,13 +1479,15 @@ fun NoteEditorScreen(
           } else {
             baseBodyStyle.lineHeight
           }
+        val enableParagraphLeafStop =
+          remember(leafTypographyPreference, sessionLeafStopRejected) {
+            !sessionLeafStopRejected && leafTypographyPreference.isParagraphLeafAllowed()
+          }
         JournalFeedbackTextField(
           value = contentFieldValue,
           onValueChange = { next ->
-            val processed = AutoListFormatter.processEdit(contentFieldValue, next)
-            val textChanged = processed.text != contentFieldValue.text
-            contentFieldValue = processed
-            if (textChanged) {
+            val processed = AutoListFormatter.processEdit(contentState.latestValue, next)
+            if (contentState.applyLocalEdit(processed)) {
               dismissedIssueKey = null
               onContentChange(processed.text)
             }
@@ -1480,8 +1498,7 @@ fun NoteEditorScreen(
           visualTransformation = listVisualTransformation,
           writingSurfaceConfig = activeSurfaceConfig,
           enableLowercaseILeaf = true,
-          enableParagraphLeafStop =
-            !sessionLeafStopRejected && leafTypographyPreference.isParagraphLeafAllowed(),
+          enableParagraphLeafStop = enableParagraphLeafStop,
           suppressedLeafStopOffsets = restoredLeafStopOffsets,
           onLeafFullStopRestored = { offset ->
             restoredLeafStopOffsets = restoredLeafStopOffsets + offset

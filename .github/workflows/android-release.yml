@@ -1,0 +1,140 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to create or update (e.g., v3.0.2)"
+        required: false
+        default: "v3.0.2"
+        type: string
+      run_tests:
+        description: "Run JVM & Robolectric unit tests before building APK"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x gradlew
+
+      - name: Prepare debug keystore (used for debug builds and fallback)
+        run: |
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+      - name: Determine release version and tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit & Robolectric tests
+        if: github.event_name == 'push' || inputs.run_tests == true
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Detect release signing secrets
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build signed release APK
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="${{ runner.temp }}/my-upload-key.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_PATH"
+          export KEYSTORE_PATH
+          ./gradlew :app:assembleRelease --no-daemon
+          mkdir -p dist
+          OUT_NAME="minalog-${{ steps.meta.outputs.version }}-release.apk"
+          cp app/build/outputs/apk/release/app-release.apk "dist/$OUT_NAME"
+          (cd dist && sha256sum "$OUT_NAME" > "${OUT_NAME}.sha256")
+          echo "apk_path=dist/$OUT_NAME" >> "$GITHUB_OUTPUT"
+          echo "build_type=Signed Release" >> "$GITHUB_OUTPUT"
+
+      - name: Remove temporary release keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/my-upload-key.jks"
+
+      - name: Build installable debug APK (fallback when release signing secrets are unset)
+        if: steps.signing.outputs.signed != 'true'
+        id: debug_build
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon
+          mkdir -p dist
+          OUT_NAME="minalog-${{ steps.meta.outputs.version }}-debug.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/$OUT_NAME"
+          (cd dist && sha256sum "$OUT_NAME" > "${OUT_NAME}.sha256")
+          echo "apk_path=dist/$OUT_NAME" >> "$GITHUB_OUTPUT"
+          echo "build_type=Debug (Sideload)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: minalog-${{ steps.meta.outputs.version }}-apk
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Minalog ${{ steps.meta.outputs.tag }}
+          body_path: RELEASE_NOTES.md
+          files: dist/*
+          fail_on_unmatched_files: true

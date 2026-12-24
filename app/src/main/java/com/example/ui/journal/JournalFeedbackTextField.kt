@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +45,14 @@ val WritingFeedbackSpansSemanticsKey =
   SemanticsPropertyKey<List<WritingIssueSpan>>("WritingFeedbackSpans")
 var SemanticsPropertyReceiver.writingFeedbackSpans by WritingFeedbackSpansSemanticsKey
 
+private val DefaultEditorKeyboardOptions =
+  KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+
+private class SyncedTextFieldValueRef(
+  var latestValue: TextFieldValue,
+  var lastComposedValue: TextFieldValue,
+)
+
 @Composable
 fun JournalFeedbackTextField(
   value: TextFieldValue,
@@ -67,6 +76,21 @@ fun JournalFeedbackTextField(
   val currentVisibleState = rememberUpdatedState(isFeedbackVisible)
   val currentSpansState = rememberUpdatedState(visibleSpans)
   val currentRawTextState = rememberUpdatedState(value.text)
+  val currentOnValueChange by rememberUpdatedState(onValueChange)
+  val currentOnLeafFullStopRestored by rememberUpdatedState(onLeafFullStopRestored)
+  val currentEnableParagraphLeafStop by rememberUpdatedState(enableParagraphLeafStop)
+  val currentSuppressedStopOffsets by rememberUpdatedState(suppressedLeafStopOffsets)
+
+  // Keep synchronous latest value across rapid multi-event IME bursts before recomposition so
+  // backspace/leaf-stop checks never revert to a stale composed frame snapshot.
+  val valueRef = remember { SyncedTextFieldValueRef(latestValue = value, lastComposedValue = value) }
+  SideEffect {
+    if (value != valueRef.lastComposedValue) {
+      valueRef.lastComposedValue = value
+      valueRef.latestValue = value
+    }
+  }
+
   val effectiveVisualTransformation =
     remember(
       visualTransformation,
@@ -89,6 +113,11 @@ fun JournalFeedbackTextField(
     effectiveVisualTransformation.filter(AnnotatedString(value.text))
   }
   val currentOffsetMappingState = rememberUpdatedState(transformed.offsetMapping)
+  val needsRawSemanticOverride =
+    (enableLowercaseILeaf || enableParagraphLeafStop) &&
+      (value.text.contains('i') || (enableParagraphLeafStop && value.text.contains(".\n")))
+  val semanticRawText = remember(value.text) { AnnotatedString(value.text) }
+
   val resolvedInkColor =
     if (textStyle.color != Color.Unspecified) textStyle.color else LocalContentColor.current
   val currentInkColorState = rememberUpdatedState(resolvedInkColor)
@@ -102,31 +131,35 @@ fun JournalFeedbackTextField(
   BasicTextField(
     value = value,
     onValueChange = { incoming ->
+      val previous = valueRef.latestValue
       val restoredOffset =
         LeafTypographyRules.detectLeafFullStopBackspace(
-          previous = value,
+          previous = previous,
           incoming = incoming,
-          leafStopActiveInSession = enableParagraphLeafStop,
-          suppressedStopOffsets = suppressedLeafStopOffsets,
+          leafStopActiveInSession = currentEnableParagraphLeafStop,
+          suppressedStopOffsets = currentSuppressedStopOffsets,
         )
       if (restoredOffset != null) {
         // First Backspace restores the ordinary '.' character instead of deleting it.
-        onLeafFullStopRestored(restoredOffset)
-        onValueChange(value)
+        currentOnLeafFullStopRestored(restoredOffset)
+        currentOnValueChange(previous)
       } else {
-        onValueChange(incoming)
+        valueRef.latestValue = incoming
+        currentOnValueChange(incoming)
       }
     },
     textStyle = textStyle,
     cursorBrush = cursorBrush,
     visualTransformation = effectiveVisualTransformation,
-    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+    keyboardOptions = DefaultEditorKeyboardOptions,
     onTextLayout = { textLayoutResult = it },
     modifier =
       modifier
         .onFocusChanged { focusState -> onFocusChanged(focusState.isFocused) }
         .semantics {
-          editableText = AnnotatedString(value.text)
+          if (needsRawSemanticOverride) {
+            editableText = semanticRawText
+          }
           writingFeedbackSpans = visibleSpans
         },
     decorationBox = { innerTextField ->
@@ -150,96 +183,98 @@ fun JournalFeedbackTextField(
               }
             }
             .drawWithContent {
-            drawContent()
-            val layout = textLayoutResult ?: return@drawWithContent
-            val rawText = currentRawTextState.value
-            val laidOutTextLength = layout.layoutInput.text.length
-            if (rawText.isEmpty() || laidOutTextLength == 0) return@drawWithContent
-            val offsetMapping = currentOffsetMappingState.value
+              drawContent()
+              val layout = textLayoutResult ?: return@drawWithContent
+              val rawText = currentRawTextState.value
+              val laidOutTextLength = layout.layoutInput.text.length
+              if (rawText.isEmpty() || laidOutTextLength == 0) return@drawWithContent
+              val offsetMapping = currentOffsetMappingState.value
 
-            if (enableLowercaseILeaf || enableParagraphLeafStop) {
-              drawLeafTypographyDecorations(
-                layout = layout,
-                rawText = rawText,
-                inkColor = currentInkColorState.value,
-                enableLowercaseILeaf = enableLowercaseILeaf,
-                enableParagraphLeafStop = enableParagraphLeafStop,
-                suppressedStopOffsets = suppressedLeafStopOffsets,
-                offsetMapping = offsetMapping,
-                textOriginOffset = androidx.compose.ui.geometry.Offset(startGutter.toPx(), 0f),
-              )
-            }
-
-            val activeSpans = currentSpansState.value
-            if (!currentVisibleState.value || activeSpans.isEmpty()) return@drawWithContent
-
-            val waveAmplitude = 1.35.dp.toPx()
-            val waveHalfCycle = 2.6.dp.toPx()
-            val strokeWidth = 1.75.dp.toPx()
-            val baselineOffset = 1.5.dp.toPx()
-
-            for (span in activeSpans) {
-              val rawStart = span.start.coerceIn(0, rawText.length)
-              val rawEnd = span.end.coerceIn(rawStart, rawText.length)
-              if (rawStart >= rawEnd) continue
-              if (rawText.substring(rawStart, rawEnd) != span.originalText) continue
-
-              val safeStart = offsetMapping.originalToTransformed(rawStart).coerceIn(0, laidOutTextLength)
-              val safeEnd = offsetMapping.originalToTransformed(rawEnd).coerceIn(safeStart, laidOutTextLength)
-              if (safeStart >= safeEnd) continue
-
-              val startLine = layout.getLineForOffset(safeStart)
-              val endLine = layout.getLineForOffset((safeEnd - 1).coerceAtLeast(safeStart))
-              val strokeColor =
-                when (span.type) {
-                  WritingIssueType.SPELLING -> spellingColor
-                  WritingIssueType.GRAMMAR -> grammarColor
-                  WritingIssueType.STYLE -> styleColor
-                }
-
-              for (line in startLine..endLine) {
-                val left =
-                  if (line == startLine) {
-                    layout.getHorizontalPosition(safeStart, usePrimaryDirection = true)
-                  } else {
-                    layout.getLineLeft(line)
-                  }
-                val right =
-                  if (line == endLine) {
-                    layout.getHorizontalPosition(safeEnd, usePrimaryDirection = true)
-                  } else {
-                    layout.getLineRight(line)
-                  }
-                if (right - left < 2f) continue
-
-                val y = (layout.getLineBottom(line) - baselineOffset).coerceAtLeast(waveAmplitude + 1f)
-                val path =
-                  buildSquigglePath(
-                    startX = left,
-                    endX = right,
-                    baseY = y,
-                    amplitude = waveAmplitude,
-                    halfWave = waveHalfCycle,
-                  )
-                drawPath(
-                  path = path,
-                  color = strokeColor,
-                  style =
-                    Stroke(
-                      width = strokeWidth,
-                      cap = StrokeCap.Round,
-                      join = StrokeJoin.Round,
-                    ),
+              if (enableLowercaseILeaf || enableParagraphLeafStop) {
+                drawLeafTypographyDecorations(
+                  layout = layout,
+                  rawText = rawText,
+                  inkColor = currentInkColorState.value,
+                  enableLowercaseILeaf = enableLowercaseILeaf,
+                  enableParagraphLeafStop = enableParagraphLeafStop,
+                  suppressedStopOffsets = suppressedLeafStopOffsets,
+                  offsetMapping = offsetMapping,
+                  textOriginOffset = androidx.compose.ui.geometry.Offset(startGutter.toPx(), 0f),
                 )
               }
+
+              val activeSpans = currentSpansState.value
+              if (!currentVisibleState.value || activeSpans.isEmpty()) return@drawWithContent
+
+              val waveAmplitude = 1.35.dp.toPx()
+              val waveHalfCycle = 2.6.dp.toPx()
+              val strokeWidth = 1.75.dp.toPx()
+              val baselineOffset = 1.5.dp.toPx()
+
+              for (span in activeSpans) {
+                val rawStart = span.start.coerceIn(0, rawText.length)
+                val rawEnd = span.end.coerceIn(rawStart, rawText.length)
+                if (rawStart >= rawEnd) continue
+                if (rawText.substring(rawStart, rawEnd) != span.originalText) continue
+
+                val safeStart = offsetMapping.originalToTransformed(rawStart).coerceIn(0, laidOutTextLength)
+                val safeEnd = offsetMapping.originalToTransformed(rawEnd).coerceIn(safeStart, laidOutTextLength)
+                if (safeStart >= safeEnd) continue
+
+                val startLine = layout.getLineForOffset(safeStart)
+                val endLine = layout.getLineForOffset((safeEnd - 1).coerceAtLeast(safeStart))
+                val strokeColor =
+                  when (span.type) {
+                    WritingIssueType.SPELLING -> spellingColor
+                    WritingIssueType.GRAMMAR -> grammarColor
+                    WritingIssueType.STYLE -> styleColor
+                  }
+
+                for (line in startLine..endLine) {
+                  val left =
+                    if (line == startLine) {
+                      layout.getHorizontalPosition(safeStart, usePrimaryDirection = true)
+                    } else {
+                      layout.getLineLeft(line)
+                    }
+                  val right =
+                    if (line == endLine) {
+                      layout.getHorizontalPosition(safeEnd, usePrimaryDirection = true)
+                    } else {
+                      layout.getLineRight(line)
+                    }
+                  if (right - left < 2f) continue
+
+                  val y = (layout.getLineBottom(line) - baselineOffset).coerceAtLeast(waveAmplitude + 1f)
+                  val path =
+                    buildSquigglePath(
+                      startX = left,
+                      endX = right,
+                      baseY = y,
+                      amplitude = waveAmplitude,
+                      halfWave = waveHalfCycle,
+                    )
+                  drawPath(
+                    path = path,
+                    color = strokeColor,
+                    style =
+                      Stroke(
+                        width = strokeWidth,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                      ),
+                  )
+                }
+              }
             }
-          }
       ) {
         Box(modifier = Modifier.padding(start = startGutter)) {
+          // Keep innerTextField in a fixed leading slot so clearing the placeholder on the first
+          // character typed never shifts or recreates the editable field subtree.
+          innerTextField()
           if (value.text.isEmpty()) {
             placeholder()
           }
-          innerTextField()
         }
       }
     },

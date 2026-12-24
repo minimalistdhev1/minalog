@@ -1,42 +1,105 @@
-# Minalog — Version 3.0.2
+# Minalog
 
-Minalog is an offline-first personal journaling, notes, and daily affirmation Android application built with Kotlin, Jetpack Compose, Material 3, Room, and DataStore.
+**Your Personal Thought Space.**  
+*Offline-first personal notes, journals, and daily affirmations for Android — no accounts, no cloud, no tracking.*
 
-## What's New in Version 3.0.2
-- **Curated Cover Library (48 Covers)**: Four offline cover collections organized across colour categories with an optional runtime-rendered spiral notebook binding.
-- **Minalog Brand & Theme Refinements**: Updated Minalog visual identity, Coffee Brown, true Blue rendering, Light / Dark / AMOLED themes, and custom adaptive launcher icon.
-- **Affirmation Scheduling & Widgets**: Daily, scheduled time-slot, and timed rotation modes with home-screen widgets supporting cover backgrounds, typography, and accent colours.
-- **Writing Experience & Contrast Helpers**: Optional ruled paper, offline auto-list & typo correction, cover-contrast legibility checks, and Argon2id-encrypted `.mmbackup` archives.
-- **Advanced Text Colour Customisation**:
-  - Named curated palettes inspired by Minalog themes, parchment tones, and the 48 covers.
-  - Custom HSV colour wheel picker with live cover preview, HEX (`#RRGGBB`) entry, and reusable saved custom colours.
-  - Optional **Rainbow Pop** expressive multi-colour text mode across notes, journals, affirmations, and widgets.
-  - Full persistence of manual text colours and Rainbow Pop across restarts and encrypted backups without silent auto-overwrites.
+**Current Version:** `3.0.2` (`versionCode 2`) • **Android:** 5.0+ (`minSdk 21`, `targetSdk 36`)  
+See [`RELEASE_NOTES.md`](RELEASE_NOTES.md) for the full v3.0.2 changelog.
 
-## Build & Test Commands
-Build the debug APK:
+---
+
+## For Users
+
+### What You Can Do
+- **Notes & Multi-Page Journals**: Write freely with optional spiral ring binding, ruled paper (**Exercise Book**, **Jotter**, **Diary**), offline auto-lists, standalone `i` auto-capitalisation, and offline spell/grammar suggestions with a personal dictionary.
+- **48 Curated Offline Covers**: Four artwork collections across 11 colour categories that extend behind the full editor interface with frosted badges and smart contrast checks.
+- **Custom Text Colours & Typography**: Curated palettes (*Minalog Signature*, *Coffee & Parchment*, *Cover Harmonies*, *Complementary Accents*), HSV colour wheel picker with HEX input, **Rainbow Pop** multi-colour mode, custom font weight slider, and optional decorative leaf typography (always stored as plain standard text).
+- **200 Built-In Daily Affirmations & Widgets**: *Inspire Me* affirmation library with shuffle-bag rotation, **Daily** / **Scheduled** / **Weekly** / **Random** modes, and customisable home-screen widgets.
+- **Themes That Fit Your Mood**: **Light**, **Paper-White**, **Dark**, **AMOLED Black**, **No Background** (your own offline wallpaper), and **Follow System**.
+- **Voice Notes & Audio Journals**: Record and play back audio locally on your device.
+- **Private Encryption & Backups**: Lock individual notes or journals with Argon2id + AES-256-GCM encryption (PIN, pattern, or fingerprint), recover deleted items from Trash, back up everything to a password-encrypted `.mmbackup` file, or export readable copies (PDF, TXT, Markdown, and media).
+
+### Privacy & Permissions
+Minalog declares **no `INTERNET` permission** — your writing never leaves your device unless you explicitly share or export it.
+
+| Permission | Why It Is Used | Required? |
+| :--- | :--- | :--- |
+| `RECORD_AUDIO` | Record local voice notes and audio journals. | Optional (requested only when recording) |
+| `RECEIVE_BOOT_COMPLETED` | Reschedule daily/rotating affirmation widgets after device restart. | Install-time |
+
+### How to Download & Install on Android
+1. Go to the **Releases** page of this GitHub repository and open **`v3.0.2`**.
+2. Download the attached `.apk` file to your Android phone or tablet.
+3. Tap the downloaded APK in your notifications or Files app.
+4. If prompted, enable **Install unknown apps** for your browser or file manager, then tap **Install**.
+5. Launch **Minalog** and start writing immediately — no sign-up required.
+
+> **Switching between Debug and Release APKs?**  
+> Export a password-encrypted backup in **Settings → Backup & Data** before uninstalling an older build signed with a different key, then restore it after installing the new APK.
+
+---
+
+## For Developers
+
+### Tech Stack
+- **Language & UI:** Kotlin `2.4.21`, Jetpack Compose (BOM `2024.09.00`), Material 3, Navigation Compose `2.8.9`
+- **Persistence & Security:** Room `2.7.0` (KSP `2.3.5`), DataStore Preferences `1.1.7`, AndroidX Biometric `1.1.0`, BouncyCastle `1.81` (Argon2id + AES-256-GCM)
+- **Build System:** Android Gradle Plugin `9.1.1`, Gradle `9.3.1`, JDK `21`, `compileSdk 36` (`minorApiLevel = 1`), `minSdk 21`, `targetSdk 36`
+- **Application ID:** `com.aistudio.mandms.kqmxzp`
+
+### Local Build & Test Commands
+Build an installable debug APK:
 ```bash
 ./gradlew :app:assembleDebug
 ```
-Output APK: `app/build/outputs/apk/debug/app-debug.apk`
+Output: `app/build/outputs/apk/debug/app-debug.apk`
 
-Run JVM & Robolectric unit tests:
+Run JVM & Robolectric unit/Compose tests:
 ```bash
 ./gradlew :app:testDebugUnitTest
 ```
 
-## Release Signing Requirements
-Release builds in `app/build.gradle.kts` require an upload keystore configured via environment variables (never committed to source control):
+Run a specific test class (faster iteration):
+```bash
+./gradlew :app:testDebugUnitTest --tests "com.example.EditorCursorStabilityTest"
+```
+
+### Release Signing (Local)
+Release builds in `app/build.gradle.kts` read signing credentials from environment variables (never commit keystores or passwords):
 - `KEYSTORE_PATH` (defaults to `./my-upload-key.jks`)
 - `STORE_PASSWORD`
 - `KEY_PASSWORD`
 - Key alias: `upload`
 
-Once configured, build a signed release APK or bundle with:
+Build a signed release APK locally:
 ```bash
+KEYSTORE_PATH=/path/to/my-upload-key.jks \
+STORE_PASSWORD=your_store_password \
+KEY_PASSWORD=your_key_password \
 ./gradlew :app:assembleRelease
 ```
+Output: `app/build/outputs/apk/release/app-release.apk`
 
-## Verification Scope
-- Verified in this build environment via Kotlin compilation (`assembleDebug`) and local JVM/Robolectric unit & UI test suites.
-- Physical device or Android emulator installation and interactive device smoke tests were not executed in the headless build container and should be run on target hardware prior to store distribution.
+### Automated GitHub Releases (GitHub Actions)
+This repository includes `.github/workflows/android-release.yml`, which automatically runs tests, builds the APK, generates a SHA-256 checksum, and publishes a downloadable **GitHub Release** using `RELEASE_NOTES.md` as the release description.
+
+#### Option A: Quick Installable Debug Release (no setup required)
+Push a version tag matching `v*`:
+```bash
+git tag v3.0.2
+git push origin v3.0.2
+```
+Or open the **Actions** tab on GitHub → **Build & Release Android APK** → **Run workflow**.  
+When release signing secrets are not set, the workflow automatically builds `minalog-3.0.2-debug.apk` so users can download and sideload immediately.
+
+#### Option B: Signed Release APK (recommended for public distribution)
+Encode your upload keystore (alias `upload`) as base64 and add these three secrets under **GitHub Repository → Settings → Secrets and variables → Actions**:
+1. `KEYSTORE_BASE64` — base64-encoded contents of your `.jks` keystore (`base64 -w 0 my-upload-key.jks`)
+2. `STORE_PASSWORD` — keystore password
+3. `KEY_PASSWORD` — key password for alias `upload`
+
+With those secrets configured, tagging `v3.0.2` (or running the workflow manually) builds and attaches `minalog-3.0.2-release.apk` signed with your release key, and deletes the temporary keystore file after the build finishes.
+
+### Verification Scope
+- Builds and tests are verified in a headless container via `:app:assembleDebug` and local JVM/Robolectric test suites.
+- Run a quick physical-device smoke test (keyboard IME typing, audio recording, widget placement, and biometric unlock) prior to wide release.

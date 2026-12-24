@@ -121,6 +121,7 @@ import com.example.ui.journal.AndroidSystemSpellCheckerClient
 import com.example.ui.journal.AndroidWritingLocaleProvider
 import com.example.ui.journal.AutoCapitalizeHelper
 import com.example.ui.journal.AutoListFormatter
+import com.example.ui.journal.EditorTextFieldState
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.sp
 import com.example.data.preferences.EditorWritingSurfaceConfig
@@ -307,40 +308,47 @@ fun JournalNotebookScreen(
       (!uiState.isProtected || uiState.isUnlocked) &&
       currentPage != null
 
-  var titleFieldValue by
-    remember(currentPageId, uiState.isUnlocked) {
-      mutableStateOf(TextFieldValue(text = currentPage?.title ?: ""))
+  val titleState =
+    remember {
+      EditorTextFieldState(
+        initialText = currentPage?.title ?: "",
+        initialDocumentKey = currentPage?.id,
+        initialLoaded = uiState.isLoaded,
+        initialUnlocked = uiState.isUnlocked,
+      )
     }
-  var contentFieldValue by
-    remember(currentPageId, uiState.isUnlocked) {
-      mutableStateOf(TextFieldValue(text = currentPage?.content ?: ""))
+  val contentState =
+    remember {
+      EditorTextFieldState(
+        initialText = currentPage?.content ?: "",
+        initialDocumentKey = currentPage?.id,
+        initialLoaded = uiState.isLoaded,
+        initialUnlocked = uiState.isUnlocked,
+      )
     }
+  val titleFieldValue = titleState.value
+  val contentFieldValue = contentState.value
 
-  // Only sync from external repository state when the field is NOT focused.
-  // This prevents asynchronous ViewModel echoes from clobbering cursor position or IME composition
-  // during rapid typing (fixes intermittent backwards cursor jump).
-  LaunchedEffect(currentPageId, uiState.isUnlocked, currentPage?.title, isTitleFocused) {
-    if (!isTitleFocused) {
-      val pageTitle = currentPage?.title ?: ""
-      if (pageTitle != titleFieldValue.text) {
-        val clampedStart = titleFieldValue.selection.start.coerceIn(0, pageTitle.length)
-        val clampedEnd = titleFieldValue.selection.end.coerceIn(0, pageTitle.length)
-        titleFieldValue =
-          TextFieldValue(text = pageTitle, selection = TextRange(clampedStart, clampedEnd))
-      }
-    }
+  // Reconcile external repository state without letting stale ViewModel echoes or focus flicker
+  // clobber active typing, cursor selection, or IME composition.
+  LaunchedEffect(currentPage?.id, uiState.isLoaded, uiState.isUnlocked, currentPage?.title, isTitleFocused) {
+    titleState.syncFromExternal(
+      documentKey = currentPage?.id,
+      isLoaded = uiState.isLoaded,
+      isUnlocked = uiState.isUnlocked,
+      externalText = currentPage?.title ?: "",
+      isFocused = isTitleFocused,
+    )
   }
 
-  LaunchedEffect(currentPageId, uiState.isUnlocked, currentPage?.content, isContentFocused) {
-    if (!isContentFocused) {
-      val pageContent = currentPage?.content ?: ""
-      if (pageContent != contentFieldValue.text) {
-        val clampedStart = contentFieldValue.selection.start.coerceIn(0, pageContent.length)
-        val clampedEnd = contentFieldValue.selection.end.coerceIn(0, pageContent.length)
-        contentFieldValue =
-          TextFieldValue(text = pageContent, selection = TextRange(clampedStart, clampedEnd))
-      }
-    }
+  LaunchedEffect(currentPage?.id, uiState.isLoaded, uiState.isUnlocked, currentPage?.content, isContentFocused) {
+    contentState.syncFromExternal(
+      documentKey = currentPage?.id,
+      isLoaded = uiState.isLoaded,
+      isUnlocked = uiState.isUnlocked,
+      externalText = currentPage?.content ?: "",
+      isFocused = isContentFocused,
+    )
   }
 
   var titleFeedbackSpans by remember(currentPageId) { mutableStateOf<List<WritingIssueSpan>>(emptyList()) }
@@ -1381,26 +1389,26 @@ fun JournalNotebookScreen(
               issue = issue,
               onSelectSuggestion = { replacement ->
                 if (isTitleIssue) {
-                  val current = titleFieldValue.text
-                  if (issue.start >= 0 &&
-                    issue.end <= current.length &&
-                    current.substring(issue.start, issue.end) == issue.originalText
-                  ) {
-                    val updated = current.replaceRange(issue.start, issue.end, replacement)
-                    val cursorPos = issue.start + replacement.length
-                    titleFieldValue = TextFieldValue(text = updated, selection = TextRange(cursorPos))
+                  val updated =
+                    titleState.applySuggestionReplacement(
+                      start = issue.start,
+                      end = issue.end,
+                      expectedOriginal = issue.originalText,
+                      replacement = replacement,
+                    )
+                  if (updated != null) {
                     dismissedIssueKey = null
                     onPageTitleChange(updated)
                   }
                 } else {
-                  val current = contentFieldValue.text
-                  if (issue.start >= 0 &&
-                    issue.end <= current.length &&
-                    current.substring(issue.start, issue.end) == issue.originalText
-                  ) {
-                    val updated = current.replaceRange(issue.start, issue.end, replacement)
-                    val cursorPos = issue.start + replacement.length
-                    contentFieldValue = TextFieldValue(text = updated, selection = TextRange(cursorPos))
+                  val updated =
+                    contentState.applySuggestionReplacement(
+                      start = issue.start,
+                      end = issue.end,
+                      expectedOriginal = issue.originalText,
+                      replacement = replacement,
+                    )
+                  if (updated != null) {
                     dismissedIssueKey = null
                     onPageContentChange(updated)
                   }
@@ -1668,15 +1676,14 @@ fun JournalNotebookScreen(
               JournalFeedbackTextField(
                 value = titleFieldValue,
                 onValueChange = { next ->
+                  val prev = titleState.latestValue
                   val processed =
-                    if (next.composition == null && next.text != titleFieldValue.text) {
+                    if (next.composition == null && next.text != prev.text) {
                       AutoCapitalizeHelper.applyStandaloneIOnDelimiter(next) ?: next
                     } else {
                       next
                     }
-                  val textChanged = processed.text != titleFieldValue.text
-                  titleFieldValue = processed
-                  if (textChanged) {
+                  if (titleState.applyLocalEdit(processed)) {
                     dismissedIssueKey = null
                     onPageTitleChange(processed.text)
                   }
@@ -1724,13 +1731,15 @@ fun JournalNotebookScreen(
                 } else {
                   baseJournalStyle.lineHeight
                 }
+              val enableParagraphLeafStop =
+                remember(leafTypographyPreference, sessionLeafStopRejected) {
+                  !sessionLeafStopRejected && leafTypographyPreference.isParagraphLeafAllowed()
+                }
               JournalFeedbackTextField(
                 value = contentFieldValue,
                 onValueChange = { next ->
-                  val processed = AutoListFormatter.processEdit(contentFieldValue, next)
-                  val textChanged = processed.text != contentFieldValue.text
-                  contentFieldValue = processed
-                  if (textChanged) {
+                  val processed = AutoListFormatter.processEdit(contentState.latestValue, next)
+                  if (contentState.applyLocalEdit(processed)) {
                     dismissedIssueKey = null
                     onPageContentChange(processed.text)
                   }
@@ -1741,8 +1750,7 @@ fun JournalNotebookScreen(
                 visualTransformation = listVisualTransformation,
                 writingSurfaceConfig = writingSurfaceConfig,
                 enableLowercaseILeaf = true,
-                enableParagraphLeafStop =
-                  !sessionLeafStopRejected && leafTypographyPreference.isParagraphLeafAllowed(),
+                enableParagraphLeafStop = enableParagraphLeafStop,
                 suppressedLeafStopOffsets = restoredLeafStopOffsets,
                 onLeafFullStopRestored = { offset ->
                   restoredLeafStopOffsets = restoredLeafStopOffsets + offset
